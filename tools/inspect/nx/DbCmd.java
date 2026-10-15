@@ -119,9 +119,10 @@ public final class DbCmd {
                            the older raw counter's exact rows, so that pin still
                            reproduces from here.  --edges counts the PAIRS inside _edge_blocks (its
                            entry count is BLOCKS) and is the SCAN tier.
-                  get      <id>[@ver] [--class C] --db S [--pick N] [--paths|--hex] [--head N]
+                  get      <id>[@ver] [--class C] --db S [--pick N] [--paths|--hex|--pretty] [--head N]
                            one object's STORED BYTES.  No bean binding -- that is `nx lens --db`,
-                           and this is its thin front.
+                           and this is its thin front.  --pretty prints ONLY the reindented XML on
+                           stdout, uncapped; the header and match list go to stderr.
                   versions <id> --db S [--class C]
                            every stored version of an id.  NeTEx's primary key is (id, version) and
                            DUPLICATE IDS ARE LEGAL BY DESIGN -- the national corpus carries 1,484
@@ -129,9 +130,6 @@ public final class DbCmd {
                   emb      <id>[@ver] [--class C] --db S          what is this embedded IN
                            #96/#100's question, read off the index that answers it.  Nothing in the
                            shipped CLI could reach _embedding_idx before.
-                  get      <id>[@ver] [--class C] --db S [--pick N] [--paths|--hex] [--head N]
-                           one object's STORED BYTES.  No bean binding -- that is `nx lens --db`,
-                           and this is its thin front.
 
                 SCAN — ONE streaming pass over ONE map.  O(1) heap.
                        The four edge commands (refs, rrefs, unres, stat --edges) are ONE READER
@@ -490,13 +488,18 @@ public final class DbCmd {
 
     /// One object's stored bytes. The thin front onto `lookupFullKey` + `loadRawObject`.
     private static int get(String[] argv) throws Exception {
-        Args a = Args.parse(argv, Set.of("--paths", "--hex"), Set.of("--db", "--class", "--pick", "--head"));
+        Args a = Args.parse(argv, Set.of("--paths", "--hex", "--pretty"),
+                Set.of("--db", "--class", "--pick", "--head"));
         Path db = one(a.paths("--db"));
         String addr = a.onePositional();
         Addr ad = parseAddr(addr, a.get("--class"));
         int pick = a.getInt("--pick", 0);
         int head = a.getInt("--head", 400);
-        PrintStream o = System.out;
+        boolean pretty = a.flag("--pretty");
+        if (pretty && (a.flag("--hex") || a.flag("--paths"))) {
+            throw new BadUsage("--pretty does not combine with --hex or --paths");
+        }
+        PrintStream o = pretty ? System.err : System.out;
         try (RawStore s = new RawStore(db)) {
             header(o, "get", "POINT", db, s);
             FragmentCodec codec = new FragmentCodec();
@@ -512,6 +515,10 @@ public final class DbCmd {
                 return 1;
             }
             byte[] frag = codec.decompress(blob);
+            if (pretty) {
+                System.out.print(XmlDoc.parse(frag).pretty());
+                return 0;
+            }
             o.printf("  [%d] %s  full_key=0x%016x  local=%d  stored=%,d B  inflated=%,d B%n",
                     use, h.address(), h.fullKey(), h.localKey(), blob.length, frag.length);
             o.println(RULE);
