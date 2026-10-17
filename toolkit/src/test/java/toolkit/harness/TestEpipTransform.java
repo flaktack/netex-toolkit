@@ -13,7 +13,8 @@ package toolkit.harness;
 //   B interchange ....... the JourneyMeeting becomes a stay-seated ServiceJourneyInterchange
 //                         (to-side falls back to AtStopPointRef: sj2 has no pattern yet);
 //   B lines ............. line1's BrandingRef is dropped and its Operator is demoted into
-//                         additionalOperators (AUTHORITY_REFERENCE keeps the Authority primary);
+//                         additionalOperators (GeneratorDefaults keeps the Authority primary);
+//                         with authorityPrimary false, the Authority is demoted instead;
 //   B locations ......... location-less sspA/sspA2 inherit quay qA1's (projected-CRS) location;
 //   B journeys .......... sj1 keeps its passing times, loses its validity conditions and gains
 //                         AC-derived DayType/UicOperatingPeriod/DayTypeAssignment; sj2's calls
@@ -214,8 +215,13 @@ public class TestEpipTransform {
 
     /// Build a closed db file, run the REAL transform on it, and hand it back reopened RO.
     private static Store transformed(TestStore ts, String name) throws Exception {
+        return transformed(ts, name, GeneratorDefaults.TEST);
+    }
+
+    private static Store transformed(TestStore ts, String name, GeneratorDefaults defaults)
+            throws Exception {
         Path db = ts.buildDbFile(NETEX, name);
-        EpipToDb.inPlace(db, GeneratorDefaults.TEST);
+        EpipToDb.inPlace(db, defaults);
         return Stores.open(db, true);
     }
 
@@ -447,7 +453,7 @@ public class TestEpipTransform {
             Check.equals(1, spbLevels, "and spB's <Level> definition is untouched");
 
             // B lines: branding dropped; operator demoted into additionalOperators, authority
-            // primary (EpipConfig.AUTHORITY_REFERENCE = true).
+            // primary (GeneratorDefaults.authorityPrimary, true in TEST).
             Map<String, Line> lines = byId(db, txn, Line.class);
             Line line1 = lines.get("line1");
             Check.isNull(line1.getBrandingRef(), "line1 BrandingRef dropped");
@@ -534,6 +540,39 @@ public class TestEpipTransform {
     }
 
     // ------------------------------------------------ journeys and the interchange lifecycle
+
+    /// authorityPrimary false keeps each Line's Operator primary and demotes its Authority to the
+    /// front of additionalOperators, where the default does the reverse.
+    @Test
+    void testOperatorPrimaryDemotesTheAuthority(TestStore ts) throws Exception {
+        try (Store db = transformed(ts, "epip-operator.lmdb",
+                GeneratorDefaults.TEST.withAuthorityPrimary(false)); Txn txn = db.roTxn()) {
+            Map<String, Line> lines = byId(db, txn, Line.class);
+            Line line1 = lines.get("line1");
+            Check.equals("op1", line1.getOperatorRef().getRef(), "line1 Operator stays primary");
+            Check.isNull(line1.getAuthorityRef(), "line1 AuthorityRef demoted");
+            List<JAXBElement<? extends noi.netex.model.TransportOrganisationRefStructure>>
+                    additional = line1.getAdditionalOperators().getTransportOrganisationRef();
+            Check.equals(1, additional.size(), "one demoted organisation");
+            Check.equals("AuthorityRef", additional.get(0).getName().getLocalPart(),
+                    "the demoted ref keeps its AuthorityRef element name");
+            Check.equals("auth1", additional.get(0).getValue().getRef(), "the demoted ref is auth1");
+
+            // line2's Authority is the one the backfill gave it, and it is demoted the same way.
+            Line line2 = lines.get("line2");
+            Check.equals("op2", line2.getOperatorRef().getRef(), "line2 Operator stays primary");
+            Check.equals("auth1", line2.getAdditionalOperators().getTransportOrganisationRef()
+                    .get(0).getValue().getRef(), "and its backfilled Authority is demoted");
+
+            Line line3 = lines.get("line3");
+            List<JAXBElement<? extends noi.netex.model.TransportOrganisationRefStructure>>
+                    line3Additional = line3.getAdditionalOperators().getTransportOrganisationRef();
+            Check.equals("auth1", line3Additional.get(0).getValue().getRef(),
+                    "the demoted Authority goes first");
+            Check.equals("op2", line3Additional.get(1).getValue().getRef(),
+                    "ahead of the feed's own additional operator");
+        }
+    }
 
     @Test
     void testJourneysAndInterchange(TestStore ts) throws Exception {

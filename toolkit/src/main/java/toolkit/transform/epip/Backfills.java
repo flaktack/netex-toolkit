@@ -48,9 +48,9 @@ public final class Backfills {
     ///
     /// `EpipLines` runs before this pass and moves the non-primary organisation to the front of
     /// that list, position being the only thing that separates it from refs a feed put there
-    /// itself, so once a line carries an authorityRef its operator is reachable only there.
-    /// Reading the own ref alone maps every such line to null, and every journey on it then
-    /// loses the operator its line names.
+    /// itself. With [GeneratorDefaults#authorityPrimary] set, a line carrying an authorityRef has
+    /// its operator only there. Reading the own ref alone maps every such line to
+    /// null, and every journey on it then loses the operator its line names.
     private static OperatorRefStructure operatorOf(
             OperatorRefStructure own, TransportOrganisationRefs_RelStructure additional) {
         if (own != null) return own;

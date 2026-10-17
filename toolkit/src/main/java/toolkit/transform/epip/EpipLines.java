@@ -43,17 +43,17 @@ public final class EpipLines {
     /// Re-emit every Line with branding dropped and each type ref kept only where it resolves; when
     /// a Line carries both an operatorRef and an authorityRef, one of them moves to the front of
     /// additionalOperators (creating the list when there is none) and is cleared — which one is
-    /// moved is decided by [EpipConfig#AUTHORITY_REFERENCE]: `true` keeps the Authority primary and
-    /// demotes the Operator; `false` the reverse.
+    /// moved is decided by [GeneratorDefaults#authorityPrimary]: true keeps the Authority primary
+    /// and demotes the Operator; false the reverse.
     ///
-    /// Yield order: each Line in class-map order, processed lazily as it is pulled. The switch is
-    /// read statically.
+    /// Yield order: each Line in class-map order, processed lazily as it is pulled.
     public static Iterator<Object> epipLineGenerator(
             Store dbRead, Txn txnRead, GeneratorDefaults generatorDefaults) {
         // Query phase: the ids a type ref may resolve against. A publisher that references a code
         // list it never publishes is common -- the reference is then not data the profile permits
         // but a dangling one it forbids, so the field goes and the count says how often.
         Set<String> definedTypes = TypeOfValues.definedIds(dbRead, txnRead, LINE_TYPE_CLASSES);
+        boolean authorityPrimary = generatorDefaults.authorityPrimary();
         // Both concrete line classes. A FlexibleLine is a Line with flexible-service fields
         // added, so it carries the same organisation CHOICE and the same refs the profile has no
         // field for; draining one class map alone leaves every FlexibleLine unprocessed.
@@ -79,13 +79,14 @@ public final class EpipLines {
             public Object next() {
                 Line_VersionStructure line =
                         (Line_VersionStructure) (plain.hasNext() ? plain.next() : flexible.next());
-                process(line, definedTypes);
+                process(line, definedTypes, authorityPrimary);
                 return line;
             }
         };
     }
 
-    private static void process(Line_VersionStructure line, Set<String> definedTypes) {
+    private static void process(Line_VersionStructure line, Set<String> definedTypes,
+                                boolean authorityPrimary) {
         // BrandingRef is not a Line field in this profile, so it goes whatever it names.
         line.setBrandingRef(null);
         // These two are. They stay when the document will define what they name, and go when it
@@ -95,7 +96,7 @@ public final class EpipLines {
             line.setTypeOfProductCategoryRef(null);
         }
         if (line.getOperatorRef() != null && line.getAuthorityRef() != null) {
-            if (EpipConfig.AUTHORITY_REFERENCE) {
+            if (authorityPrimary) {
                 demoteAdditionalOperator(line, FACTORY.createOperatorRef(line.getOperatorRef()));
                 line.setOperatorRef(null);
             } else {

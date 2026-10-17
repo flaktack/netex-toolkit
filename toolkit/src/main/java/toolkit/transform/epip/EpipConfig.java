@@ -9,10 +9,6 @@ public final class EpipConfig {
 
     private EpipConfig() {}
 
-    /// When a Line carries both an operatorRef and an authorityRef, true moves the OPERATOR into
-    /// additionalOperators (the Authority stays primary); false moves the AUTHORITY instead.
-    public static final boolean AUTHORITY_REFERENCE = true;
-
     /// The EPIP data codespace, which the profile reserves for exactly this: ids a producer mints
     /// with no identifier scheme of its own to put them in.
     ///
