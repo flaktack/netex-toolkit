@@ -60,6 +60,7 @@ import toolkit.transform.epip.EpipConfig;
 import toolkit.util.Log;
 import toolkit.util.PeekIterator;
 import toolkit.util.Strictness;
+import toolkit.util.Workers;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -72,7 +73,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.ExecutionException;
 
 public final class EpipDbToZip {
 
@@ -1185,35 +1186,18 @@ public final class EpipDbToZip {
 
     /// Run each task on its own thread and join them all; the first failure aborts the export.
     ///
-    /// Not promoted to a harness helper with the rest of the plumbing: this fan-out is safe only
-    /// because of properties of the four readers above — each opens its `Dbi` on the calling thread
-    /// before its task starts, reader C opens none, each writes a disjoint set of `Scans` fields —
-    /// and none of those is enforceable by a generic "run these Runnables" helper.
+    /// [Workers#runAll] runs them, and is safe here only because of properties of the four readers
+    /// above, which are this caller's to keep: each opens its `Dbi` on the calling thread before its
+    /// task starts, reader C opens none, and each writes a disjoint set of `Scans` fields.
     private static void runAll(List<Runnable> tasks) throws IOException {
-        AtomicReference<Throwable> failure = new AtomicReference<>();
-        List<Thread> threads = new ArrayList<>();
-        for (int i = 0; i < tasks.size(); i++) {
-            Runnable task = tasks.get(i);
-            Thread t = new Thread(() -> {
-                try {
-                    task.run();
-                } catch (Throwable e) {
-                    failure.compareAndSet(null, e);
-                }
-            }, "epip-prologue-" + i);
-            threads.add(t);
-            t.start();
+        try {
+            Workers.runAll("epip-prologue", tasks);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted waiting for the prologue readers", e);
+        } catch (ExecutionException e) {
+            throw new IOException("prologue reader failed: " + e.getCause(), e.getCause());
         }
-        for (Thread t : threads) {
-            try {
-                t.join();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                throw new IOException("interrupted waiting for prologue reader " + t.getName(), e);
-            }
-        }
-        Throwable e = failure.get();
-        if (e != null) throw new IOException("prologue reader failed: " + e, e);
     }
 
     /// Entry names sort by CODE POINTS; String.compareTo is UTF-16 code-unit order and disagrees

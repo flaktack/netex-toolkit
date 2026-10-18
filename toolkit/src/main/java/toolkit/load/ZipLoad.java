@@ -4,6 +4,7 @@ import toolkit.store.Store;
 import toolkit.store.Txn;
 import toolkit.util.Conf;
 import toolkit.util.Log;
+import toolkit.util.Workers;
 
 import java.io.BufferedInputStream;
 import java.io.IOException;
@@ -16,7 +17,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.zip.GZIPInputStream;
@@ -237,11 +237,7 @@ public final class ZipLoad {
         // One ZipFile per worker: a private handle costs one central-directory parse each.
         List<ZipFile> handles = new ArrayList<>(workers);
         ThreadLocal<ZipFile> handle = new ThreadLocal<>();
-        ExecutorService pool = Executors.newFixedThreadPool(workers, r -> {
-            Thread t = new Thread(r, "zipload-parse");
-            t.setDaemon(true);
-            return t;
-        });
+        ExecutorService pool = Workers.pool("zipload-parse", workers);
         // A finished member holds its objects until the writer drains it, so the thread count does
         // not bound memory — this does. Fair, or a late worker can starve the member the writer
         // needs next.

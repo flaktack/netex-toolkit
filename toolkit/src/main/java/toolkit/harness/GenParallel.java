@@ -7,16 +7,14 @@ import toolkit.store.Txn;
 import toolkit.store.WithFragment;
 import toolkit.util.Conf;
 import toolkit.util.Log;
+import toolkit.util.Workers;
 
 import java.util.Iterator;
 import java.util.NoSuchElementException;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -126,13 +124,7 @@ public final class GenParallel {
                                                 int workers, String name) {
         final int window = Math.max(8, 4 * workers);
         final ThreadLocal<Function<I, Object>> fn = ThreadLocal.withInitial(perThread);
-        final AtomicInteger seq = new AtomicInteger();
-        final ThreadFactory tf = r -> {
-            Thread t = new Thread(r, "epip-" + name + "-" + seq.incrementAndGet());
-            t.setDaemon(true);   // never hold the JVM open
-            return t;
-        };
-        final ExecutorService pool = Executors.newFixedThreadPool(workers, tf);
+        final ExecutorService pool = Workers.pool("epip-" + name, workers);
         final ArrayBlockingQueue<Future<Object>> inFlight = new ArrayBlockingQueue<>(window);
 
         return new Iterator<>() {
