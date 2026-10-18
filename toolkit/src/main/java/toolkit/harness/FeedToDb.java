@@ -81,10 +81,6 @@ public final class FeedToDb {
     }
 
     public static void driverMain(String tag, String[] args, ZipLoad.Options opts) throws Exception {
-        Harness.stage(tag, () -> runStage(tag, args, opts));
-    }
-
-    private static void runStage(String tag, String[] args, ZipLoad.Options opts) throws Exception {
         Args a = Args.parse(args,
                 "<driver> <feed.xml[.gz|.zip]> <target_db> [--format v2] [--log-file F]",
                 "--format=", "--log-file=").expectPositional(2);
@@ -105,11 +101,25 @@ public final class FeedToDb {
             Log.error("%s is not an existing .xml, .xml.gz or .zip feed.", feed);
             System.exit(1);
         }
+        run(tag, feed, db, opts);
+    }
 
+    /// The load as a stage, for a caller running it beside other stages in one JVM: what
+    /// [#driverMain] does once its command line is read, refusing by exception where the CLI exits.
+    /// The target is deleted and recreated.
+    public static void run(String tag, Path feed, Path db, ZipLoad.Options opts) throws Exception {
+        if (!loadable(feed.toString()) || !Files.exists(feed)) {
+            throw new IllegalArgumentException(feed + " is not an existing .xml, .xml.gz or .zip feed");
+        }
+        Harness.stage(tag, () -> runStage(tag, feed, db, opts));
+    }
+
+    private static void runStage(String tag, Path feed, Path db, ZipLoad.Options opts)
+            throws Exception {
         long t0 = System.nanoTime();
         Stores.destroy(db);
         LoadStats stats;
-        try (Store store = Stores.create(db, format)) {
+        try (Store store = Stores.create(db, Stores.V2)) {
             stats = load(feed, store, opts);
             Log.info("[%s] loaded %,d objects (%.1f s)", tag, stats.objects(), Log.secs(t0));
             // The post-conditions, decided here once with the totals in hand: a load that inserted

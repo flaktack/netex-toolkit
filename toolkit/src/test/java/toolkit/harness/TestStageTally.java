@@ -11,13 +11,18 @@ import noi.netex.model.VersionOfObjectRefStructure;
 import noi.netex.time.UnparsedTally;
 import noi.netex.time.XmlTime;
 import org.junit.jupiter.api.Test;
+import noi.netex.time.TestUnparsedTime;
 import toolkit.codec.BindEvents;
+import toolkit.load.ZipLoad;
+import toolkit.prov.LoadReport;
 import toolkit.store.AbstractLmdbStore;
 import toolkit.store.Txn;
 import toolkit.test.Check;
 import toolkit.test.TestStore;
 import toolkit.util.Workers;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 
@@ -91,5 +96,26 @@ public class TestStageTally {
         Harness.stage("two", () -> seen[1] = AbstractLmdbStore.refFallbacks());
         Check.equals(1L, seen[0], "the first stage counts its fallback scan");
         Check.equals(0L, seen[1], "the second counts none");
+    }
+
+    /// Two loads in one JVM through the non-exiting entry point: the second, clean feed's report
+    /// carries none of the first feed's unparsed times.
+    @Test
+    void testTwoLoadsInOneJvmReportTheirOwnCounts(TestStore ts) throws Exception {
+        Path junk = ts.tempPath("junk.xml");
+        Files.writeString(junk, TestStore.SKELETON.replace("__FRAMES__", TestUnparsedTime.JUNK));
+        Path clean = ts.tempPath("clean.xml");
+        Files.writeString(clean, TestStore.SKELETON.replace("__FRAMES__",
+                "<ServiceFrame id=\"sf\" version=\"1\"><lines>"
+                + "<Line id=\"line:1\" version=\"1\"><Name>L</Name></Line>"
+                + "</lines></ServiceFrame>"));
+        Path a = ts.tempPath("junk.lmdb");
+        Path b = ts.tempPath("clean.lmdb");
+        FeedToDb.run("junk", junk, a, ZipLoad.Options.DEFAULTS);
+        FeedToDb.run("clean", clean, b, ZipLoad.Options.DEFAULTS);
+        Check.that(LoadReport.read(a).get("unparsedTime") > 0,
+                "the junk feed's report counts its unparsed times: " + LoadReport.read(a));
+        Check.equals(0L, LoadReport.read(b).getOrDefault("unparsedTime", 0L),
+                "and the clean feed's, loaded after it in the same JVM, counts none");
     }
 }
