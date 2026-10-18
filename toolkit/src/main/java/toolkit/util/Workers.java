@@ -1,5 +1,7 @@
 package toolkit.util;
 
+import noi.netex.diag.Tally;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -14,7 +16,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 /// A task handed to another thread loses whatever the submitting thread had in scope, and a
 /// thread started anywhere else would lose it silently. So the three shapes the toolkit uses —
 /// a pool, a factory for one, and a fan-out joined on the spot — all go through [#bind], which is
-/// the one place that decides what a task carries across.
+/// the one place that decides what a task carries across: the stage's [Tally], so what a worker
+/// counts is counted to the stage that started it.
 ///
 /// The threads are daemons, named `prefix-N`: none may hold the JVM open, and a stack dump names
 /// the stage that started them.
@@ -24,20 +27,27 @@ public final class Workers {
 
     /// `body`, to be run on another thread in the scope of the thread calling this.
     public static Runnable bind(Runnable body) {
-        return body;
+        return bound(Tally.current(), body);
     }
 
     /// `body`, to be run on another thread in the scope of the thread calling this.
     public static <T> Callable<T> bind(Callable<T> body) {
-        return body;
+        Tally tally = Tally.current();
+        return () -> ScopedValue.where(Tally.CURRENT, tally).call(body::call);
     }
 
-    /// Daemon threads named `prefix-1`, `prefix-2`, …, each running its body through [#bind] as
-    /// seen from the thread that created the factory.
+    private static Runnable bound(Tally tally, Runnable body) {
+        return () -> ScopedValue.where(Tally.CURRENT, tally).run(body);
+    }
+
+    /// Daemon threads named `prefix-1`, `prefix-2`, …, each running its body in the scope of the
+    /// thread that created the factory — not of whichever thread a pool happens to create a worker
+    /// on.
     public static ThreadFactory factory(String prefix) {
+        Tally tally = Tally.current();
         AtomicInteger seq = new AtomicInteger();
         return r -> {
-            Thread t = new Thread(bind(r), prefix + "-" + seq.incrementAndGet());
+            Thread t = new Thread(bound(tally, r), prefix + "-" + seq.incrementAndGet());
             t.setDaemon(true);
             return t;
         };

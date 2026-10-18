@@ -1,5 +1,7 @@
 package noi.netex.time;
 
+import noi.netex.diag.Tally;
+
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -15,7 +17,9 @@ import java.util.concurrent.atomic.LongAdder;
 /// visible. An unparseable time becomes a null at every arithmetic site downstream.
 ///
 /// This class counts and changes nothing. The harness reads [#total()] at the end of a load and
-/// hands it to the `unparsedTime` concern, where refuse-or-tolerate is decided.
+/// hands it to the `unparsedTime` concern, where refuse-or-tolerate is decided. The counts are the
+/// running stage's, held in its [Tally]: every accessor here reads the tally of the stage it is
+/// called under.
 public final class UnparsedTally {
 
     private UnparsedTally() {}
@@ -46,10 +50,18 @@ public final class UnparsedTally {
     private static final int SAMPLE_LEN = 60;
 
     private static final Kind[] KINDS = Kind.values();
-    private static final Bucket[] BUCKETS = new Bucket[KINDS.length];
 
-    static {
-        for (int i = 0; i < BUCKETS.length; i++) BUCKETS[i] = new Bucket();
+    /// One stage's buckets, a part of its [Tally].
+    private static final class Buckets {
+        final Bucket[] byKind = new Bucket[KINDS.length];
+
+        Buckets() {
+            for (int i = 0; i < byKind.length; i++) byKind[i] = new Bucket();
+        }
+    }
+
+    private static Bucket[] buckets() {
+        return Tally.current().part(Buckets.class, Buckets::new).byKind;
     }
 
     private static final class Bucket {
@@ -84,25 +96,25 @@ public final class UnparsedTally {
     ///
     /// @param lexical the raw source text the carrier retains, kept as a bounded sample
     static void record(Kind kind, String lexical) {
-        Bucket b = BUCKETS[kind.ordinal()];
+        Bucket b = buckets()[kind.ordinal()];
         b.count.increment();
         b.sample(lexical);
     }
 
-    /// Every unparsed carrier constructed in this JVM, across all four kinds.
+    /// Every unparsed carrier constructed under the current stage, across all four kinds.
     public static long total() {
         long n = 0;
-        for (Bucket b : BUCKETS) n += b.count.sum();
+        for (Bucket b : buckets()) n += b.count.sum();
         return n;
     }
 
     public static long count(Kind kind) {
-        return BUCKETS[kind.ordinal()].count.sum();
+        return buckets()[kind.ordinal()].count.sum();
     }
 
     /// At most {@value #SAMPLE_CAP} distinct raw lexicals seen for this kind, in arrival order.
     public static List<String> samples(Kind kind) {
-        return BUCKETS[kind.ordinal()].samplesCopy();
+        return buckets()[kind.ordinal()].samplesCopy();
     }
 
     /// One line for a harness to log, with the samples in it.
@@ -123,8 +135,9 @@ public final class UnparsedTally {
         return sb.toString();
     }
 
-    /// Drop every counter and sample. For tests, and for a tool that measures one sweep at a time.
+    /// Drop the current stage's counters and samples. For tests, and for a tool that measures one
+    /// sweep at a time.
     public static void reset() {
-        for (Bucket b : BUCKETS) b.reset();
+        for (Bucket b : buckets()) b.reset();
     }
 }

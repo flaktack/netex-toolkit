@@ -59,6 +59,10 @@ public final class InPlace {
 
     /// Fix sandwich: open rw, apply inside one rw txn, commit, then resolve() + resolveEmbeddings().
     public static void runInPlace(FixFn fixFn, Path database, String tag, boolean resolve) throws Exception {
+        Harness.stage(tag, () -> runStage(fixFn, database, tag, resolve));
+    }
+
+    private static void runStage(FixFn fixFn, Path database, String tag, boolean resolve) throws Exception {
         long t0 = System.nanoTime();
         try (Store db = Stores.open(database, false)) {
             try (Txn txn = db.rwTxn()) {
@@ -82,6 +86,12 @@ public final class InPlace {
     /// Separate from [#runInPlace] because both passes open and commit their own write txn (see
     /// [toolkit.store.StoreResolve]), so neither can run under one.
     public static long resolveOnly(Path database, String tag) throws Exception {
+        long[] wired = new long[1];
+        Harness.stage(tag, () -> wired[0] = resolveStage(database, tag));
+        return wired[0];
+    }
+
+    private static long resolveStage(Path database, String tag) throws Exception {
         long t0 = System.nanoTime();
         long wired;
         try (Store db = Stores.open(database, false)) {

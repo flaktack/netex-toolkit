@@ -1,5 +1,6 @@
 package toolkit.harness;
 
+import noi.netex.diag.Tally;
 import toolkit.store.AbstractLmdbStore;
 import toolkit.store.Store;
 import toolkit.util.Conf;
@@ -12,6 +13,22 @@ import java.util.Map;
 final class Harness {
 
     private Harness() {}
+
+    /// A stage's body, as the harness runs it.
+    @FunctionalInterface
+    interface StageOp {
+        void run() throws Exception;
+    }
+
+    /// Run `body` as the stage `tag`, under a [Tally] of its own: what [#finish] reports and gates
+    /// on is what this stage counted, whatever ran before it in the JVM. The threads the stage
+    /// starts count into the same tally, through [toolkit.util.Workers].
+    static void stage(String tag, StageOp body) throws Exception {
+        ScopedValue.where(Tally.CURRENT, new Tally(tag)).call(() -> {
+            body.run();
+            return null;
+        });
+    }
 
     /// The common close-out: what the run read loosely, what failed to bind, and the policy it ran
     /// under. Called after the store is closed, so it reports on the whole stage.

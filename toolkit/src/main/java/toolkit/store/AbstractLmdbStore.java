@@ -9,6 +9,7 @@ import org.lmdbjava.Env;
 import org.lmdbjava.EnvFlags;
 import org.lmdbjava.GetOp;
 import org.lmdbjava.PutFlags;
+import noi.netex.diag.Tally;
 import noi.netex.model.EntityInVersionStructure;
 import noi.netex.model.EntityStructure;
 import toolkit.codec.FragmentCodec;
@@ -634,8 +635,9 @@ public abstract class AbstractLmdbStore implements Store {
         // id-index row for the bare id, ignoring the requested class and version, so a reference
         // can be answered with the wrong type or version. The choice must not change — byte
         // identity of every store built through this path depends on it.
-        long seen = REF_FALLBACKS.sum();
-        REF_FALLBACKS.increment();
+        java.util.concurrent.atomic.LongAdder fallbacks = refFallbackCount();
+        long seen = fallbacks.sum();
+        fallbacks.increment();
         if (seen < REF_FALLBACK_LOG_CAP) {
             Log.warn("[load_object_by_reference] fallback prefix-scan for ref %s", ref.getRef());
         } else if (seen == REF_FALLBACK_LOG_CAP) {
@@ -664,30 +666,37 @@ public abstract class AbstractLmdbStore implements Store {
     // ------------------------------------------------- the reference-fallback aggregate
 
     /// How many references [#loadObjectByReference] could not answer from an exact
-    /// (id, version, class) key and had to resolve by prefix scan, in this JVM. Static: the
-    /// question is about the RUN, not one store handle.
-    private static final java.util.concurrent.atomic.LongAdder REF_FALLBACKS =
-            new java.util.concurrent.atomic.LongAdder();
+    /// (id, version, class) key and had to resolve by prefix scan, under the current stage. Kept
+    /// in the stage's [Tally] and not on the store handle: the question is about the STAGE, which
+    /// may open several stores.
+    private static final class RefFallbacks {
+        final java.util.concurrent.atomic.LongAdder count =
+                new java.util.concurrent.atomic.LongAdder();
+    }
+
+    private static java.util.concurrent.atomic.LongAdder refFallbackCount() {
+        return Tally.current().part(RefFallbacks.class, RefFallbacks::new).count;
+    }
 
     /// Per-reference warnings emitted before the log falls silent and only the total is kept.
     private static final int REF_FALLBACK_LOG_CAP =
             Conf.intOf(Conf.STORE_REF_FALLBACK_LOG_CAP);
 
-    /// Every fallback prefix scan counted in this JVM.
+    /// Every fallback prefix scan counted under the current stage.
     public static long refFallbacks() {
-        return REF_FALLBACKS.sum();
+        return refFallbackCount().sum();
     }
 
-    /// Drop the counter. For tests, and for a tool measuring one sweep at a time.
+    /// Drop the current stage's counter. For tests, and for a tool measuring one sweep at a time.
     public static void resetRefFallbacks() {
-        REF_FALLBACKS.reset();
+        refFallbackCount().reset();
     }
 
     /// The per-run line; a clean run still says so in one INFO line. Distinct from
     /// `UNRESOLVED_REFS`, which counts references that matched nothing: these matched something,
     /// possibly of the wrong class and version, and returned it.
     public static void reportRefFallbacks(String tag) {
-        long n = REF_FALLBACKS.sum();
+        long n = refFallbackCount().sum();
         if (n == 0) {
             Log.info("[%s] reference fallback scans: 0 (every reference resolved on its exact "
                      + "(id, version, class) key)", tag);

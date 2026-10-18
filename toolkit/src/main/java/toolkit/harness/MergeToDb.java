@@ -116,6 +116,11 @@ public final class MergeToDb {
     /// The phase function, public so a test or a fused pipeline can drive it without the CLI.
     public static void merge(List<Path> sources, Path target, String format, String tag)
             throws Exception {
+        Harness.stage(tag, () -> mergeStage(sources, target, format, tag));
+    }
+
+    private static void mergeStage(List<Path> sources, Path target, String format, String tag)
+            throws Exception {
         long t0 = System.nanoTime();
         double cloneSecs;
         double resolveSecs;

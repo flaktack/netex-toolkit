@@ -66,6 +66,11 @@ public final class DbToDb {
     /// pair. For a v2 target both are in-memory operations persisted at their commit.
     public static void runDbToDb(ApplyFn applyFn, Path source, Path target, String tag, String targetFormat)
             throws Exception {
+        Harness.stage(tag, () -> runStage(applyFn, source, target, tag, targetFormat));
+    }
+
+    private static void runStage(ApplyFn applyFn, Path source, Path target, String tag, String targetFormat)
+            throws Exception {
         long t0 = System.nanoTime();
         String fmt = targetFormat != null ? targetFormat : Stores.sniffFormat(source);
         try (Store src = Stores.open(source, true);

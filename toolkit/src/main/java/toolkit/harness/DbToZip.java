@@ -53,6 +53,11 @@ public final class DbToZip {
     /// value-taking flag). `usage` is the driver's own line, and nothing here rewrites it.
     public static void driverMain(String tag, String[] args, String usage, String[] extraFlags,
                                   Setup setup) throws Exception {
+        Harness.stage(tag, () -> runStage(tag, args, usage, extraFlags, setup));
+    }
+
+    private static void runStage(String tag, String[] args, String usage, String[] extraFlags,
+                                  Setup setup) throws Exception {
         List<String> spec = new ArrayList<>(List.of(extraFlags));
         spec.add("--level=");
         spec.add("--log-file=");

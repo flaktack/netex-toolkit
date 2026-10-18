@@ -3,6 +3,7 @@ package toolkit.codec;
 import jakarta.xml.bind.ValidationEvent;
 import jakarta.xml.bind.ValidationEventHandler;
 import jakarta.xml.bind.ValidationEventLocator;
+import noi.netex.diag.Tally;
 import toolkit.util.Conf;
 import toolkit.util.Log;
 
@@ -38,12 +39,14 @@ import java.util.concurrent.atomic.LongAdder;
 /// does.
 ///
 /// Not thread-safe per instance: one handler belongs to one `Unmarshaller`, which belongs to one
-/// [FragmentCodec] or one loader stream, each single-threaded by contract. Only the static tally
-/// is shared.
+/// [FragmentCodec] or one loader stream, each single-threaded by contract. The counts are shared,
+/// and are the running stage's: they live in the [Tally] of the stage the event is raised under,
+/// whichever handler raised it, so a codec reused across two stages reports each stage's events to
+/// that stage.
 public final class BindEvents implements ValidationEventHandler {
 
     /// Distinct (side, scope, class, element, cause) sites retained before further events are
-    /// counted only in `DROPPED`. `-Dtoolkit.bind.siteCap=N` raises it.
+    /// counted only as dropped. `-Dtoolkit.bind.siteCap=N` raises it.
     public static final int SITE_CAP = Conf.intOf(Conf.BIND_SITE_CAP);
     /// Sample lexical values kept per site.
     public static final int SAMPLE_CAP = 3;
@@ -51,14 +54,22 @@ public final class BindEvents implements ValidationEventHandler {
     /// One counted binding failure, as it can be identified at event time.
     public record Site(String side, String scope, String clazz, String element, String cause) {}
 
-    private static final LongAdder TOTAL = new LongAdder();
-    private static final LongAdder DROPPED = new LongAdder();
-    private static final Map<Site, Tally> SITES = new ConcurrentHashMap<>();
     private static final AtomicBoolean HOOKED = new AtomicBoolean();
-    /// Total at the last [#report], so the safety net stays quiet about what was reported.
-    private static final LongAdder REPORTED = new LongAdder();
 
-    private static final class Tally {
+    /// One stage's counts, a part of its [Tally].
+    private static final class Counts {
+        final LongAdder total = new LongAdder();
+        final LongAdder dropped = new LongAdder();
+        final Map<Site, SiteTally> sites = new ConcurrentHashMap<>();
+        /// Total at the last [#report], so the safety net stays quiet about what was reported.
+        final LongAdder reported = new LongAdder();
+    }
+
+    private static Counts counts() {
+        return Tally.current().part(Counts.class, Counts::new);
+    }
+
+    private static final class SiteTally {
         final LongAdder count = new LongAdder();
         final Set<String> samples = new LinkedHashSet<>(4);
 
@@ -125,24 +136,25 @@ public final class BindEvents implements ValidationEventHandler {
             record(e);
         } catch (RuntimeException ignored) {
             // Counting is best-effort.
-            DROPPED.increment();
+            counts().dropped.increment();
         }
         return delegate.handleEvent(e);
     }
 
     private void record(ValidationEvent e) {
-        TOTAL.increment();
+        Counts counts = counts();
+        counts.total.increment();
         Site site = new Site(side, scope,
                 clazz == null ? "-" : clazz.getSimpleName(),
                 elementAt(reader),
                 cause(e));
-        Tally t = SITES.get(site);
+        SiteTally t = counts.sites.get(site);
         if (t == null) {
-            if (SITES.size() >= SITE_CAP) {
-                DROPPED.increment();
+            if (counts.sites.size() >= SITE_CAP) {
+                counts.dropped.increment();
                 return;
             }
-            t = SITES.computeIfAbsent(site, k -> new Tally());
+            t = counts.sites.computeIfAbsent(site, k -> new SiteTally());
         }
         t.count.increment();
         t.sample(e.getMessage());
@@ -175,20 +187,20 @@ public final class BindEvents implements ValidationEventHandler {
 
     // ------------------------------------------------------------------ the report
 
-    /// Every event counted in this JVM, on every binding site.
+    /// Every event counted under the current stage, on every binding site.
     public static long total() {
-        return TOTAL.sum();
+        return counts().total.sum();
     }
 
     /// Events counted but not attributed (site cap reached, or the tally itself threw).
     public static long dropped() {
-        return DROPPED.sum();
+        return counts().dropped.sum();
     }
 
     /// The tally, highest count first.
     public static List<Map.Entry<Site, Long>> sites() {
         List<Map.Entry<Site, Long>> out = new ArrayList<>();
-        for (Map.Entry<Site, Tally> e : SITES.entrySet()) {
+        for (Map.Entry<Site, SiteTally> e : counts().sites.entrySet()) {
             out.add(Map.entry(e.getKey(), e.getValue().count.sum()));
         }
         out.sort(Comparator.<Map.Entry<Site, Long>, Long>comparing(Map.Entry::getValue,
@@ -198,19 +210,20 @@ public final class BindEvents implements ValidationEventHandler {
 
     /// Sample lexicals recorded for a site (at most {@value #SAMPLE_CAP}).
     public static List<String> samples(Site s) {
-        Tally t = SITES.get(s);
+        SiteTally t = counts().sites.get(s);
         return t == null ? List.of() : t.samplesCopy();
     }
 
     /// The per-run summary, with no flag to switch it on. Clean data still prints one INFO line; a
     /// run that lost values prints one WARNING per site.
     ///
-    /// The tally is per JVM, not per call, so a host running several stages in one JVM sees each
-    /// line carry the running total; [#reset] scopes a count to one sweep.
+    /// The counts are the current stage's, so a host running several stages in one JVM, each under
+    /// its own [Tally], reports each stage's events once; [#reset] scopes a count to one sweep.
     public static void report(String tag) {
-        long total = TOTAL.sum();
-        REPORTED.reset();
-        REPORTED.add(total);
+        Counts counts = counts();
+        long total = counts.total.sum();
+        counts.reported.reset();
+        counts.reported.add(total);
         if (total == 0) {
             Log.info("[%s] jaxb bind events: 0 (no value failed to parse into its bound type)", tag);
             return;
@@ -226,7 +239,7 @@ public final class BindEvents implements ValidationEventHandler {
                     s.element(), s.cause(), e.getValue(),
                     ex.isEmpty() ? "" : "  e.g. " + ex);
         }
-        long dropped = DROPPED.sum();
+        long dropped = counts.dropped.sum();
         if (dropped > 0) {
             Log.warn("[%s]   %,d event(s) counted but not attributed (site cap %d reached)",
                     tag, dropped, SITE_CAP);
@@ -234,20 +247,28 @@ public final class BindEvents implements ValidationEventHandler {
     }
 
     /// Arm the at-exit safety net once, on the first event, so clean data installs no hook. It
-    /// covers a driver that never calls [#report], and `System.exit` paths.
+    /// covers a driver that never calls [#report], `System.exit` paths, and an event counted into a
+    /// stage after the stage reported: every tally whose events outnumber what it reported is
+    /// reported under its own stage's name.
     private static void arm() {
         if (HOOKED.compareAndSet(false, true)) {
             Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-                if (TOTAL.sum() != REPORTED.sum()) report("bind-events");
+                for (Tally t : Tally.all()) {
+                    Counts c = t.peek(Counts.class);
+                    if (c == null || c.total.sum() == c.reported.sum()) continue;
+                    ScopedValue.where(Tally.CURRENT, t).run(() -> report("bind-events " + t.tag()));
+                }
             }, "bind-events-report"));
         }
     }
 
-    /// Drop every counter. For tests, and for a tool that measures one sweep at a time.
+    /// Drop the current stage's counters. For tests, and for a tool that measures one sweep at a
+    /// time.
     public static void reset() {
-        TOTAL.reset();
-        DROPPED.reset();
-        REPORTED.reset();
-        SITES.clear();
+        Counts counts = counts();
+        counts.total.reset();
+        counts.dropped.reset();
+        counts.reported.reset();
+        counts.sites.clear();
     }
 }

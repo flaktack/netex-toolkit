@@ -81,6 +81,10 @@ public final class FeedToDb {
     }
 
     public static void driverMain(String tag, String[] args, ZipLoad.Options opts) throws Exception {
+        Harness.stage(tag, () -> runStage(tag, args, opts));
+    }
+
+    private static void runStage(String tag, String[] args, ZipLoad.Options opts) throws Exception {
         Args a = Args.parse(args,
                 "<driver> <feed.xml[.gz|.zip]> <target_db> [--format v2] [--log-file F]",
                 "--format=", "--log-file=").expectPositional(2);
