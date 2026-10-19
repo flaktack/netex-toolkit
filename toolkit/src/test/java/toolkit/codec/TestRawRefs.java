@@ -52,4 +52,20 @@ public class TestRawRefs {
         Check.that(RawRefs.namesAny(xml, Set.of("O2", "X")), "names O2");
         Check.that(!RawRefs.namesAny(xml, Set.of("SJ", "L", "O")), "and nothing it does not name");
     }
+
+    @Test
+    void testRootChildTextReadsTheRootsOwnChildOnly() {
+        byte[] xml = ("<ServiceJourney id=\"sj\"><!-- <TransportMode>bus</TransportMode> -->"
+                + "<calls><Call><TransportMode>bus</TransportMode></Call></calls>"
+                + "<n:TransportMode> rail </n:TransportMode><Name a=\"x>y\">N</Name></ServiceJourney>")
+                .getBytes(StandardCharsets.UTF_8);
+        Check.equals(List.of("rail"), RawRefs.rootChildText(xml, "TransportMode"),
+                "the journey's own mode, not a call's, not a comment's");
+        Check.equals(List.of("N"), RawRefs.rootChildText(xml, "Name"),
+                "past an attribute value holding '>'");
+        Check.equals(List.of(), RawRefs.rootChildText(xml, "PrivateCode"), "an absent child");
+        Check.equals(java.util.Collections.singletonList(null), RawRefs.rootChildText(
+                "<SJ><TransportMode><x/></TransportMode></SJ>".getBytes(StandardCharsets.UTF_8),
+                "TransportMode"), "a child with element content reads as null");
+    }
 }

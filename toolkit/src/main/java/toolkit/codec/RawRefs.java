@@ -93,6 +93,89 @@ public final class RawRefs {
         }
     }
 
+    /// The text of every direct child of the root element whose local name is `name`, in order;
+    /// a child holding elements of its own, or one this cannot read plainly, contributes null.
+    /// Empty when the root has no such child. Entities are replaced and the text stripped, as a
+    /// bound token field would hold it.
+    public static java.util.List<String> rootChildText(byte[] fragment, String name) {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        int n = fragment.length;
+        int depth = 0;
+        int i = 0;
+        while (i < n) {
+            if (fragment[i] != '<') {
+                i++;
+                continue;
+            }
+            if (startsWith(fragment, i, "<!--")) {
+                i = indexOf(fragment, i + 4, "-->") + 3;
+                continue;
+            }
+            if (startsWith(fragment, i, "<![CDATA[")) {
+                i = indexOf(fragment, i + 9, "]]>") + 3;
+                continue;
+            }
+            if (i + 1 < n && (fragment[i + 1] == '?' || fragment[i + 1] == '!')) {
+                i = indexOf(fragment, i + 2, ">") + 1;
+                continue;
+            }
+            boolean end = i + 1 < n && fragment[i + 1] == '/';
+            int s = end ? i + 2 : i + 1;
+            int e = s;
+            while (e < n && isNameChar(fragment[e])) e++;
+            int close = tagEnd(fragment, e);
+            if (close < 0) return out;
+            boolean selfClosing = fragment[close - 1] == '/';
+            if (end) {
+                depth--;
+            } else {
+                if (depth == 1 && localName(fragment, s, e).equals(name)) {
+                    out.add(selfClosing ? "" : text(fragment, close + 1));
+                }
+                if (!selfClosing) depth++;
+            }
+            i = close + 1;
+        }
+        return out;
+    }
+
+    /// The text from `from` to the next '<' if that is the element's own end tag, else null.
+    private static String text(byte[] b, int from) {
+        int lt = indexOf(b, from, "<");
+        if (lt >= b.length || lt + 1 >= b.length || b[lt + 1] != '/') return null;
+        return unescape(new String(b, from, lt - from, StandardCharsets.UTF_8)).strip();
+    }
+
+    /// The '>' closing the tag whose name ends at `from`, past any quoted attribute value.
+    private static int tagEnd(byte[] b, int from) {
+        byte quote = 0;
+        for (int k = from; k < b.length; k++) {
+            byte c = b[k];
+            if (quote != 0) {
+                if (c == quote) quote = 0;
+            } else if (c == '"' || c == '\'') {
+                quote = c;
+            } else if (c == '>') {
+                return k;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean startsWith(byte[] b, int at, String s) {
+        if (at + s.length() > b.length) return false;
+        for (int k = 0; k < s.length(); k++) if (b[at + k] != s.charAt(k)) return false;
+        return true;
+    }
+
+    /// The index of `s` at or after `from`, or the array's length when it does not occur.
+    private static int indexOf(byte[] b, int from, String s) {
+        for (int k = Math.max(0, from); k + s.length() <= b.length; k++) {
+            if (startsWith(b, k, s)) return k;
+        }
+        return b.length;
+    }
+
     /// `ref`, or a name ending in `Ref`, after any namespace prefix.
     private static boolean isReference(byte[] b, int s, int e) {
         int from = s;
