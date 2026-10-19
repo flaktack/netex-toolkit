@@ -37,7 +37,10 @@ import noi.netex.model.TypeOfProductCategory;
 import noi.netex.model.TypeOfValue_VersionStructure;
 import noi.netex.text.Codes;
 import noi.netex.text.Mls;
+import toolkit.codec.FragmentCodec;
+import toolkit.codec.RawRefs;
 import toolkit.model.NetexUtils;
+import toolkit.store.RawRow;
 import toolkit.store.Store;
 import toolkit.store.Txn;
 import toolkit.util.Log;
@@ -97,29 +100,32 @@ public final class ProductCategories {
     /// otherwise the answer is what its journeys state.
     ///
     /// Both journey classes are read: a TemplateServiceJourney names a line exactly as a
-    /// ServiceJourney does.
+    /// ServiceJourney does. Only the journeys that can vote are decoded -- those naming a category,
+    /// on a Line of this store that states none -- which on a feed whose Lines state their own is
+    /// almost none of them.
     public static Map<String, Map<String, Long>> categoriesByLine(Store db, Txn txn,
                                                                   JourneyLines.Index ix) {
         Map<String, Map<String, Long>> out = new HashMap<>();
         // The lines that answer for themselves, so the journey pass leaves them alone.
         Map<String, String> stated = new HashMap<>();
+        Set<String> voting = new HashSet<>();
         for (Object o : lines(db, txn)) {
             Line_VersionStructure line = (Line_VersionStructure) o;
             if (line.getTypeOfProductCategoryRef() != null
                     && line.getTypeOfProductCategoryRef().getRef() != null) {
                 stated.put(line.getId(), line.getTypeOfProductCategoryRef().getRef());
+            } else {
+                voting.add(line.getId());
             }
         }
-        for (Class<?> c : List.of(ServiceJourney.class, TemplateServiceJourney.class)) {
-            for (Object o : db.iterOnlyObjects(txn, c)) {
-                ServiceJourney_VersionStructure sj = (ServiceJourney_VersionStructure) o;
-                if (sj.getTypeOfProductCategoryRef() == null) continue;
-                String cat = sj.getTypeOfProductCategoryRef().getRef();
-                String lineId = JourneyLines.lineIdOf(sj, ix);
-                if (cat == null || lineId == null || stated.containsKey(lineId)) continue;
-                out.computeIfAbsent(lineId, k -> new LinkedHashMap<>()).merge(cat, 1L, Long::sum);
-            }
-        }
+        voting.removeAll(stated.keySet());
+        journeysOnto(db, txn, ix, voting, sj -> {
+            if (sj.getTypeOfProductCategoryRef() == null) return;
+            String cat = sj.getTypeOfProductCategoryRef().getRef();
+            String lineId = JourneyLines.lineIdOf(sj, ix);
+            if (cat == null || lineId == null || stated.containsKey(lineId)) return;
+            out.computeIfAbsent(lineId, k -> new LinkedHashMap<>()).merge(cat, 1L, Long::sum);
+        });
         for (Map.Entry<String, String> e : stated.entrySet()) {
             Map<String, Long> own = new LinkedHashMap<>();
             own.put(e.getValue(), 1L);
@@ -298,29 +304,58 @@ public final class ProductCategories {
         }
         soleRow.keySet().removeAll(ambiguous);
 
-        long moved = 0;
+        Set<String> split = new HashSet<>();
+        for (LineRow row : minted.keySet()) split.add(row.id());
+        long[] moved = {0};
+        journeysOnto(db, txn, ix, split, sj -> {
+            if (sj.getTypeOfProductCategoryRef() == null) return;
+            String lineId = JourneyLines.lineIdOf(sj, ix);
+            if (lineId == null) return;
+            Map<String, Line_VersionStructure> perCategory = null;
+            LineRefStructure own = sj.getLineRef() == null ? null : sj.getLineRef().getValue();
+            if (own != null && own.getVersion() != null) {
+                perCategory = minted.get(new LineRow(lineId, own.getVersion()));
+            }
+            if (perCategory == null) perCategory = soleRow.get(lineId);
+            if (perCategory == null) return;
+            Line_VersionStructure target =
+                    perCategory.get(sj.getTypeOfProductCategoryRef().getRef());
+            if (target == null) return;
+            sj.setLineRef(lineRef(target));
+            out.add(sj);
+            moved[0]++;
+        });
+        return moved[0];
+    }
+
+    /// Hand `each` every journey of both classes that names a product category and may belong to
+    /// one of `lineIds`, decoded; the rest are passed over on their raw rows.
+    ///
+    /// A journey's line is its own LineRef, else its Route's, else its pattern's (see
+    /// [JourneyLines#lineIdOf]), so it can belong to one of `lineIds` only by naming that Line,
+    /// a Route of it or a pattern of it. Every one of those is a reference attribute, so a row
+    /// naming none, or naming no TypeOfProductCategoryRef, is one the callers would skip anyway.
+    /// The rows that pass are decoded and the callers apply their own rule to them.
+    private static void journeysOnto(Store db, Txn txn, JourneyLines.Index ix, Set<String> lineIds,
+            java.util.function.Consumer<ServiceJourney_VersionStructure> each) {
+        if (lineIds.isEmpty()) return;
+        FragmentCodec codec = new FragmentCodec();
         for (Class<?> c : List.of(ServiceJourney.class, TemplateServiceJourney.class)) {
-            for (Object o : db.iterOnlyObjects(txn, c)) {
-                ServiceJourney_VersionStructure sj = (ServiceJourney_VersionStructure) o;
-                if (sj.getTypeOfProductCategoryRef() == null) continue;
-                String lineId = JourneyLines.lineIdOf(sj, ix);
-                if (lineId == null) continue;
-                Map<String, Line_VersionStructure> perCategory = null;
-                LineRefStructure own = sj.getLineRef() == null ? null : sj.getLineRef().getValue();
-                if (own != null && own.getVersion() != null) {
-                    perCategory = minted.get(new LineRow(lineId, own.getVersion()));
+            for (RawRow row : db.iterRawObjects(txn, c)) {
+                boolean[] seen = {false, false}; // {category, line}
+                RawRefs.forEach(codec.decompress(row.blob()), (element, attribute, value) -> {
+                    if ("TypeOfProductCategoryRef".equals(element)) seen[0] = true;
+                    if (lineIds.contains(value) || lineIds.contains(ix.routeLine().get(value))
+                            || lineIds.contains(ix.sjpLine().get(value))) {
+                        seen[1] = true;
+                    }
+                    return !(seen[0] && seen[1]);
+                });
+                if (seen[0] && seen[1]) {
+                    each.accept((ServiceJourney_VersionStructure) codec.decode(row.blob(), c));
                 }
-                if (perCategory == null) perCategory = soleRow.get(lineId);
-                if (perCategory == null) continue;
-                Line_VersionStructure target =
-                        perCategory.get(sj.getTypeOfProductCategoryRef().getRef());
-                if (target == null) continue;
-                sj.setLineRef(lineRef(target));
-                out.add(sj);
-                moved++;
             }
         }
-        return moved;
     }
 
     /// A reference to `line`, versioned as the line is. A FlexibleLine takes a FlexibleLineRef:

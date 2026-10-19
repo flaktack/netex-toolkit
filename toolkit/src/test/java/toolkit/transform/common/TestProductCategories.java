@@ -95,6 +95,34 @@ public class TestProductCategories {
         }
     }
 
+    /// A journey that names no Line of its own and reaches its Line through its pattern's Route --
+    /// the OEBB and STA shape -- votes like one that names it.
+    private static final String VIA_PATTERN = NETEX.replace("</lines>", """
+            <Line id="e:Line:viaroute" version="1"><Name>A13</Name><TransportMode>rail</TransportMode></Line>
+          </lines>
+          <routes>
+            <Route id="e:Route:r1" version="1"><LineRef ref="e:Line:viaroute" version="1"/></Route>
+          </routes>
+          <journeyPatterns>
+            <ServiceJourneyPattern id="e:ServiceJourneyPattern:p1" version="1"><RouteRef ref="e:Route:r1" version="1"/></ServiceJourneyPattern>
+          </journeyPatterns>""").replace("</vehicleJourneys>", """
+            <ServiceJourney id="e:ServiceJourney:p1" version="1"><ServiceJourneyPatternRef ref="e:ServiceJourneyPattern:p1" version="1"/><TypeOfProductCategoryRef ref="e:TypeOfProductCategory:IC" version="1"/></ServiceJourney>
+          </vehicleJourneys>""");
+
+    @Test
+    void testAJourneyReachingItsLineByPatternVotes(TestStore ts) throws Exception {
+        ts.loadNetex(VIA_PATTERN);
+        try (Txn txn = ts.store.roTxn()) {
+            Line viaRoute = null;
+            for (Object o : ProductCategories.deriveLineLabels(ts.store, txn, FALLBACK)) {
+                if (o instanceof Line l && "e:Line:viaroute".equals(l.getId())) viaRoute = l;
+            }
+            Check.that(viaRoute != null, "the Line its journey reaches by pattern is relabelled");
+            Check.equals("IC", Codes.text(viaRoute.getPublicCode()),
+                    "with the product that journey runs under");
+        }
+    }
+
     @Test
     void testAnUncodedLineTakesTheProductItRuns(TestStore ts) throws Exception {
         Line l = run(ts).lines().get("e:Line:uncoded");
