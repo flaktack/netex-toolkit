@@ -80,8 +80,11 @@ public final class DbToDb {
                 dtx.commit();
             }
             Log.info("[%s] apply done (%.1f s), resolving", tag, secs(t0));
+            Harness.phase("apply", secs(t0));
+            long t1 = System.nanoTime();
             dst.resolve();
             dst.resolveEmbeddings();
+            Harness.phase("resolve", secs(t1));
             try (Txn dtx = dst.roTxn()) {
                 // Stops at the first row: "did it write anything" is an existence question, and the
                 // insert tally cannot answer it — cloneFrom writes straight to the class dbi and
@@ -95,6 +98,7 @@ public final class DbToDb {
                         tag, "this transform wrote no objects to the target");
             }
             reportWritten(tag, dst);
+            Harness.record(dst);
         }
         Log.info("[%s] done (%.1f s)", tag, secs(t0));
         // The transforms are where loadObjectByReference is called, so finish()'s

@@ -897,11 +897,77 @@ public abstract class AbstractLmdbStore implements Store {
     /// because `cloneFrom` writes straight to the class dbi and never reaches `insertOne`.
     private long[] clonedByIdx = new long[0];
 
+    /// Objects this run inserted under a key the store did not hold, by class idx. Each key counts
+    /// once: a later write of the same key this run is found by [#allocatedThisRun].
+    private long[] addedByIdx = new long[0];
+
+    /// Rows that held their key before this run and that this run overwrote, by class idx, each
+    /// row once however often it was written.
+    private long[] rewrittenByIdx = new long[0];
+
+    /// The local keys [#insertOne] allocated this run, as ascending `[lo, hi]` runs; the sequence
+    /// only grows, and a clone between two inserts starts a new run.
+    private long[] allocLo = new long[0];
+    private long[] allocHi = new long[0];
+    private int allocRuns;
+
+    /// The rows counted in [#rewrittenByIdx], by local key. Correct only while a local key names one
+    /// row store-wide: one sequence allocates them, and a clone shifts a source's keys by one offset.
+    private java.util.BitSet rewrittenLocals;
+    private it.unimi.dsi.fastutil.longs.LongOpenHashSet rewrittenHighLocals;
+
     private void countInserted(int idx) {
-        if (idx >= insertedByIdx.length) {
-            insertedByIdx = java.util.Arrays.copyOf(insertedByIdx, Math.max(idx + 1, 64));
+        insertedByIdx = bump(insertedByIdx, idx);
+    }
+
+    private static long[] bump(long[] counts, int idx) {
+        if (idx >= counts.length) counts = java.util.Arrays.copyOf(counts, Math.max(idx + 1, 64));
+        counts[idx]++;
+        return counts;
+    }
+
+    private void countAdded(int idx, int local) {
+        addedByIdx = bump(addedByIdx, idx);
+        long u = local & 0xFFFFFFFFL;
+        if (allocRuns > 0 && allocHi[allocRuns - 1] == u - 1) {
+            allocHi[allocRuns - 1] = u;
+            return;
         }
-        insertedByIdx[idx]++;
+        if (allocRuns == allocLo.length) {
+            allocLo = java.util.Arrays.copyOf(allocLo, Math.max(8, allocRuns * 2));
+            allocHi = java.util.Arrays.copyOf(allocHi, allocLo.length);
+        }
+        allocLo[allocRuns] = u;
+        allocHi[allocRuns] = u;
+        allocRuns++;
+    }
+
+    private boolean allocatedThisRun(long u) {
+        int lo = 0, hi = allocRuns - 1;
+        while (lo <= hi) {
+            int mid = (lo + hi) >>> 1;
+            if (u < allocLo[mid]) hi = mid - 1;
+            else if (u > allocHi[mid]) lo = mid + 1;
+            else return true;
+        }
+        return false;
+    }
+
+    private void countOverwrite(int idx, int local) {
+        long u = local & 0xFFFFFFFFL;
+        if (allocatedThisRun(u)) return;
+        boolean first;
+        if (u <= Integer.MAX_VALUE) {
+            if (rewrittenLocals == null) rewrittenLocals = new java.util.BitSet();
+            first = !rewrittenLocals.get((int) u);
+            if (first) rewrittenLocals.set((int) u);
+        } else {
+            if (rewrittenHighLocals == null) {
+                rewrittenHighLocals = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
+            }
+            first = rewrittenHighLocals.add(u);
+        }
+        if (first) rewrittenByIdx = bump(rewrittenByIdx, idx);
     }
 
     /// Called by the format's clone path, which does not go through [#insertOne].
@@ -922,6 +988,32 @@ public abstract class AbstractLmdbStore implements Store {
     /// Rows copied verbatim this run, by class name, highest first. See [#clonedByIdx].
     public java.util.LinkedHashMap<String, Long> clonedByClass() {
         return byClass(clonedByIdx);
+    }
+
+    /// Objects this run inserted under a key the store did not hold, each once, by class name,
+    /// highest first.
+    public java.util.LinkedHashMap<String, Long> addedByClass() {
+        return byClass(addedByIdx);
+    }
+
+    /// Rows held before this run, a clone's included, that this run overwrote, each once, by class
+    /// name, highest first.
+    public java.util.LinkedHashMap<String, Long> rewrittenByClass() {
+        return byClass(rewrittenByIdx);
+    }
+
+    /// Rows the store holds now, by class name, highest first, empty classes omitted. Read with one
+    /// `mdb_stat` per class map; no row is read.
+    public java.util.LinkedHashMap<String, Long> storedByClass(Txn txn) {
+        LmdbTxn t = cast(txn);
+        int max = -1;
+        for (int idx : existingClassMaps) max = Math.max(max, idx);
+        long[] rows = new long[max + 1];
+        for (int idx : existingClassMaps) {
+            Dbi<byte[]> d = classDbi(t, idx, false);
+            if (d != null) rows[idx] = d.stat(t.tx).entries;
+        }
+        return byClass(rows);
     }
 
     /// Rows copied verbatim this run, across every class.
@@ -973,9 +1065,11 @@ public abstract class AbstractLmdbStore implements Store {
             // The replacing object's references are re-extracted below: clear BOTH index sides
             // (a stale unresolved row would be re-wired onto this full_key by the next resolve()).
             clearRefRows(t, fullKey);
+            countOverwrite(idx, local);
         } else {
             local = (int) sequence(t, 1);
             fullKey = NulKeyCodec.fullKey(idx, local);
+            countAdded(idx, local);
         }
 
         // Class-scoped duplicate-merge policy: decode the stored copy and let the policy combine

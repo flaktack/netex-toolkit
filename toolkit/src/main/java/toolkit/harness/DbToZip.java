@@ -100,6 +100,10 @@ public final class DbToZip {
                 throw t;
             }
             double wall = Log.secs(t0);
+            Harness.count("exportObjects", objects);
+            Harness.count("exportXmlBytes", bytes);
+            Harness.count("exportZipBytes", Files.size(zipPath));
+            Harness.record(db, tx);
             Log.info("[%s] done: %s — %d objects, %.1f MB XML emitted, %.1f MB zip, %.2f s, "
                             + "%.1f MB/s (uncompressed), peak RSS %,d kB",
                     tag, zipPath, objects, bytes / 1e6, Files.size(zipPath) / 1e6, wall,

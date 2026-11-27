@@ -289,6 +289,9 @@ public final class Conf {
 
     // ---------------------------------------------------------------- harness
 
+    public static final Flag REPORT_SINKS = string("report.sinks", "",
+            "comma-separated StepReport.Sink class names each stage's report is handed to");
+
     public static final Flag EPIP_PARALLEL_JOURNEYS = integer("epip.parallelJourneys", 0,
             "generator workers per stage (0 = serial)");
 

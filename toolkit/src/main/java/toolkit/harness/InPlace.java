@@ -69,12 +69,16 @@ public final class InPlace {
                 fixFn.apply(db, txn);
                 txn.commit();
             }
+            Harness.phase("apply", secs(t0));
             if (resolve) {
                 Log.info("[%s] apply done (%.1f s), resolving", tag, secs(t0));
+                long t1 = System.nanoTime();
                 db.resolve();
                 db.resolveEmbeddings();
+                Harness.phase("resolve", secs(t1));
             }
             reportChanged(tag, db);
+            Harness.record(db);
         }
         Log.info("[%s] done (%.1f s)", tag, secs(t0));
         Harness.finish(tag);
@@ -96,6 +100,8 @@ public final class InPlace {
         long wired;
         try (Store db = Stores.open(database, false)) {
             wired = db.resolve() + db.resolveEmbeddings();
+            Harness.count("wired", wired);
+            Harness.record(db);
         }
         Log.info("[%s] wired %,d references (%.1f s)", tag, wired, secs(t0));
         Harness.finish(tag);

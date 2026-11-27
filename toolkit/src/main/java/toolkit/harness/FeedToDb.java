@@ -131,6 +131,11 @@ public final class FeedToDb {
                     tag, "objects were stored as a JAXB re-marshal instead of their source bytes");
             // What came in, by class. No zero note; emptyOutput has already refused.
             Harness.reportInserted(tag, store, "loaded", null);
+            Harness.phase("load", Log.secs(t0));
+            Harness.count("remarshal", stats.captureFallbacks());
+            Harness.count("skippedNoId", stats.skippedNoId());
+            Harness.count("unmapped", stats.unmapped());
+            Harness.record(store);
         } catch (Exception e) {
             Log.error("%s", Log.trace(e));
             throw e;

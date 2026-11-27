@@ -195,6 +195,11 @@ public final class MergeToDb {
                         tag, "this merge produced an empty target from " + sources.size() + " source(s)");
             }
             Harness.reportCloned(tag, tdb);
+            Harness.phase("clone", cloneSecs);
+            Harness.phase("resolve", resolveSecs);
+            Harness.phase("resolveEmbeddings", embSecs);
+            Harness.count("rewired", rewired);
+            Harness.record(tdb);
             Log.info("[%s] done: merged %d databases into %s", tag, sources.size(), target);
         }
         Log.info("[%s] phases: clone %.1f s, resolve %.1f s, resolveEmbeddings %.1f s, total %.1f s",

@@ -7,6 +7,8 @@ import toolkit.util.Conf;
 import toolkit.util.Log;
 import toolkit.util.Strictness;
 
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.Map;
 
 /// The tail every driver sandwich runs, in one place.
@@ -24,7 +26,7 @@ final class Harness {
     /// on is what this stage counted, whatever ran before it in the JVM. The threads the stage
     /// starts count into the same tally, through [toolkit.util.Workers].
     static void stage(String tag, StageOp body) throws Exception {
-        ScopedValue.where(Tally.CURRENT, new Tally(tag)).call(() -> {
+        ScopedValue.where(Tally.CURRENT, new Tally(tag)).where(RECORDING, new Recording()).call(() -> {
             body.run();
             return null;
         });
@@ -51,6 +53,73 @@ final class Harness {
         // startup because every driver passes through this method.
         Conf.report();
         Conf.checkUnknown();
+        publish(tag);
+    }
+
+    /// What [#finish] hands to the [StepReport] sinks, filled in as the stage runs.
+    private static final class Recording {
+        final long t0 = System.nanoTime();
+        Path store;
+        Map<String, Long> added = Map.of();
+        Map<String, Long> rewritten = Map.of();
+        Map<String, Long> cloned = Map.of();
+        Map<String, Long> stored = Map.of();
+        toolkit.store.ServiceDays serviceDays;
+        final Map<String, Double> phases = new LinkedHashMap<>();
+        final Map<String, Long> counts = new LinkedHashMap<>();
+    }
+
+    private static final ScopedValue<Recording> RECORDING = ScopedValue.newInstance();
+
+    private static Recording recording() {
+        return RECORDING.isBound() && StepReport.wanted() ? RECORDING.get() : null;
+    }
+
+    /// Note the store this stage wrote, with what it wrote and what it now holds. Called while the
+    /// store is still open; the last call in a stage wins.
+    static void record(Store store) {
+        if (recording() == null) return;
+        try (toolkit.store.Txn txn = store.roTxn()) {
+            record(store, txn);
+        }
+    }
+
+    /// [#record(Store)] under a transaction the caller already holds.
+    static void record(Store store, toolkit.store.Txn txn) {
+        Recording r = recording();
+        if (r == null) return;
+        r.store = store.path();
+        if (!(store instanceof AbstractLmdbStore lmdb)) return;
+        r.added = lmdb.addedByClass();
+        r.rewritten = lmdb.rewrittenByClass();
+        r.cloned = lmdb.clonedByClass();
+        r.stored = lmdb.storedByClass(txn);
+        r.serviceDays = toolkit.store.ServiceDays.of(store, txn);
+    }
+
+    /// Note one named phase's wall time.
+    static void phase(String name, double seconds) {
+        Recording r = recording();
+        if (r != null) r.phases.merge(name, seconds, Double::sum);
+    }
+
+    /// Note one named counter.
+    static void count(String name, long n) {
+        Recording r = recording();
+        if (r != null) r.counts.merge(name, n, Long::sum);
+    }
+
+    private static void publish(String tag) {
+        Recording r = recording();
+        if (r == null) return;
+        Map<String, Long> counts = new LinkedHashMap<>(r.counts);
+        counts.put("bindEvents", toolkit.codec.BindEvents.total());
+        counts.put("unparsedTime", noi.netex.time.UnparsedTally.total());
+        counts.put("refFallback", AbstractLmdbStore.refFallbacks());
+        long rss = Log.peakRssKb();
+        StepReport.publish(new StepReport(tag, r.store, Log.secs(r.t0), r.added, r.rewritten,
+                r.cloned, r.stored, r.serviceDays, r.phases, counts, rss < 0 ? -1 : rss * 1024,
+                Runtime.getRuntime().maxMemory()));
     }
 
     /// Embedded ids more than one live container claims, on a store that is still open.
@@ -67,6 +136,7 @@ final class Harness {
             if (!lmdb.embeddingIndexComplete(txn)) return;
             dup = store.duplicateEmbeddedIds(txn, 3);
         }
+        count("embeddedDuplicates", dup.ids());
         if (dup.ids() == 0) {
             Log.info("[%s] embedded ids claimed by two containers: 0", tag);
             return;
