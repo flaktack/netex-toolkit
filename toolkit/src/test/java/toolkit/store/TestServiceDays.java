@@ -36,6 +36,23 @@ public class TestServiceDays {
     }
 
     @Test
+    void testAnAvailabilityConditionNamesItsDays(TestStore ts) throws Exception {
+        Path xml = ts.tempPath("ac.xml");
+        Files.writeString(xml, TestStore.SKELETON.replace("__FRAMES__",
+                "<ServiceCalendarFrame id=\"scf\" version=\"1\"><contentValidityConditions>"
+                + "<AvailabilityCondition id=\"ac:1\" version=\"1\">"
+                + "<FromDate>2026-12-13T00:00:00</FromDate><ToDate>2027-12-11T00:00:00</ToDate>"
+                + "<ValidDayBits>0110</ValidDayBits></AvailabilityCondition>"
+                + "</contentValidityConditions></ServiceCalendarFrame>"));
+        Path db = ts.tempPath("ac.lmdb");
+        FeedToDb.run("ac", xml, db, ZipLoad.Options.DEFAULTS);
+        try (Store s = Stores.open(db, true); Txn tx = s.roTxn()) {
+            Check.equals(new ServiceDays(LocalDate.of(2026, 12, 14), LocalDate.of(2026, 12, 15)),
+                    ServiceDays.of(s, tx), "the condition's set bits, not its bounds");
+        }
+    }
+
+    @Test
     void testAStoreWithoutACalendarHasNoSpan(TestStore ts) throws Exception {
         Path xml = ts.tempPath("lines.xml");
         Files.writeString(xml, TestStore.SKELETON.replace("__FRAMES__",

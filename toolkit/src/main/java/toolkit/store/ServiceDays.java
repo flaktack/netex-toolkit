@@ -10,9 +10,10 @@ import java.util.Set;
 /// The first and last day a store's timetable runs on, read off the stored fragments without
 /// decoding them.
 ///
-/// A `UicOperatingPeriod` contributes its first and last day whose `ValidDayBits` bit is set: feeds
-/// declare open-ended periods (to 2099, from 1970) whose bits name the days that run. A period
-/// without bits, an `OperatingPeriod` or a `ServiceCalendar`, contributes its `FromDate` and
+/// A `UicOperatingPeriod` or an `AvailabilityCondition` contributes its first and last day whose
+/// `ValidDayBits` bit is set: feeds declare open-ended periods (to 2099, from 1970) whose bits name
+/// the days that run. The Swiss export keeps its whole calendar in conditions. A period without
+/// bits, an `OperatingPeriod` or a `ServiceCalendar`, contributes its `FromDate` and
 /// `ToDate`; a `DayTypeAssignment` its `Date`; an `OperatingDay` its `CalendarDate`. Embedded
 /// elements count as first-class ones do. A frame's `ValidBetween` is not read.
 ///
@@ -22,7 +23,7 @@ public record ServiceDays(LocalDate first, LocalDate last) {
 
     static final Set<String> CLASSES = Set.of(
             "ServiceCalendar", "UicOperatingPeriod", "OperatingPeriod", "DayTypeAssignment",
-            "OperatingDay");
+            "OperatingDay", "AvailabilityCondition");
 
     /// The span of `store`'s calendar classes, or null when none of them holds a day.
     public static ServiceDays of(Store store, Txn txn) {
