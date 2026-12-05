@@ -16,6 +16,7 @@ package toolkit.transform.epip;
 import jakarta.xml.bind.JAXBElement;
 import noi.netex.model.FlexibleLine;
 import noi.netex.model.Line;
+import noi.netex.model.LineRefStructure;
 import noi.netex.text.Mls;
 import noi.netex.model.OperatorRefStructure;
 import noi.netex.model.Quay;
@@ -69,17 +70,21 @@ public final class Backfills {
     /// FlexibleLines carry operators exactly like Lines, so both classes feed the same index; every
     /// lookup is via `Map.get`, so an unresolvable line/route/pattern ref leaves the journey
     /// unchanged. A line without an operator maps its id to null.
+    ///
+    /// A feed may publish one Line in several versions, each naming its own operator. The journey's
+    /// lineRef version picks among them; a ref whose version is absent or matches none takes the
+    /// greatest version, so the choice never rests on the order the store yields them in.
     public static Ensemble.Operation serviceJourneyOperatorOp(Store dbRead, Txn txn) {
-        Map<String, OperatorRefStructure> lineOperatorRef = new HashMap<>();
+        Map<String, Map<String, OperatorRefStructure>> lineOperatorRef = new HashMap<>();
         for (Object o : dbRead.iterOnlyObjects(txn, Line.class)) {
             Line line = (Line) o;
-            lineOperatorRef.put(line.getId(), operatorOf(line.getOperatorRef(),
-                    line.getAdditionalOperators()));
+            lineOperatorRef.computeIfAbsent(line.getId(), k -> new HashMap<>()).put(
+                    line.getVersion(), operatorOf(line.getOperatorRef(), line.getAdditionalOperators()));
         }
         for (Object o : dbRead.iterOnlyObjects(txn, FlexibleLine.class)) {
             FlexibleLine fl = (FlexibleLine) o;
-            lineOperatorRef.put(fl.getId(), operatorOf(fl.getOperatorRef(),
-                    fl.getAdditionalOperators()));
+            lineOperatorRef.computeIfAbsent(fl.getId(), k -> new HashMap<>()).put(
+                    fl.getVersion(), operatorOf(fl.getOperatorRef(), fl.getAdditionalOperators()));
         }
         JourneyLines.Index lines = JourneyLines.index(dbRead, txn);
 
@@ -88,8 +93,9 @@ public final class Backfills {
             // The operator union's single slot, before the backfill: a ref wins over a view.
             Object before = sj.getOperatorRef() != null ? sj.getOperatorRef() : sj.getOperatorView();
             if (sj.getOperatorRef() == null) {
-                String lineId = JourneyLines.lineIdOf(sj, lines);
-                OperatorRefStructure op = lineId == null ? null : lineOperatorRef.get(lineId);
+                LineRefStructure lineRef = JourneyLines.lineRefOf(sj, lines);
+                OperatorRefStructure op = lineRef == null ? null
+                        : operatorOfVersion(lineOperatorRef.get(lineRef.getRef()), lineRef.getVersion());
                 if (op != null) {
                     sj.setOperatorRef(op);
                     sj.setOperatorView(null);
@@ -98,6 +104,35 @@ public final class Backfills {
             Object after = sj.getOperatorRef() != null ? sj.getOperatorRef() : sj.getOperatorView();
             return after != before;                                // identity comparison
         };
+    }
+
+    /// The operator of the line version `version` names, else of the line's greatest version.
+    private static OperatorRefStructure operatorOfVersion(
+            Map<String, OperatorRefStructure> byVersion, String version) {
+        if (byVersion == null) return null;
+        if (version != null && byVersion.containsKey(version)) return byVersion.get(version);
+        String greatest = null;
+        for (String v : byVersion.keySet()) {
+            if (greatest == null || compareVersions(v, greatest) > 0) greatest = v;
+        }
+        return byVersion.get(greatest);
+    }
+
+    /// Null first, then integers by value, then every other version as a string.
+    static int compareVersions(String a, String b) {
+        if (a == null || b == null) return a == null ? (b == null ? 0 : -1) : 1;
+        java.math.BigInteger na = integer(a), nb = integer(b);
+        if (na != null && nb != null) return na.compareTo(nb);
+        if (na != null || nb != null) return na != null ? -1 : 1;
+        return a.compareTo(b);
+    }
+
+    private static java.math.BigInteger integer(String s) {
+        try {
+            return new java.math.BigInteger(s);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     // --------------------------------------------------------------- abbreviation rules

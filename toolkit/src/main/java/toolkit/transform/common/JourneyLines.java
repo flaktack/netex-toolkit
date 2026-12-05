@@ -30,26 +30,27 @@ public final class JourneyLines {
 
     private JourneyLines() {}
 
-    /// The two hops a journey may take to its line: Route id to line id, and
-    /// ServiceJourneyPattern id to line id.
+    /// The two hops a journey may take to its line: Route id to the route's lineRef, and
+    /// ServiceJourneyPattern id to the lineRef its route or routeView names.
     ///
-    /// @param routeLine line id by Route id
-    /// @param sjpLine line id by ServiceJourneyPattern id
-    public record Index(Map<String, String> routeLine, Map<String, String> sjpLine) {}
+    /// @param routeLine lineRef by Route id
+    /// @param sjpLine lineRef by ServiceJourneyPattern id
+    public record Index(Map<String, LineRefStructure> routeLine,
+                        Map<String, LineRefStructure> sjpLine) {}
 
     /// Build the index over `db` at `txn`. A Route or pattern that names no line is absent from it,
     /// so every lookup is a `Map.get` that may miss.
     public static Index index(Store db, Txn txn) {
-        Map<String, String> routeLine = new HashMap<>();
+        Map<String, LineRefStructure> routeLine = new HashMap<>();
         for (Object o : db.iterOnlyObjects(txn, Route.class)) {
             Route route = (Route) o;
-            String line = refOf(route.getLineRef());
+            LineRefStructure line = refOf(route.getLineRef());
             if (line != null) routeLine.put(route.getId(), line);
         }
-        Map<String, String> sjpLine = new HashMap<>();
+        Map<String, LineRefStructure> sjpLine = new HashMap<>();
         for (Object o : db.iterOnlyObjects(txn, ServiceJourneyPattern.class)) {
             ServiceJourneyPattern sjp = (ServiceJourneyPattern) o;
-            String line = null;
+            LineRefStructure line = null;
             if (sjp.getRouteRef() != null) {
                 line = routeLine.get(sjp.getRouteRef().getRef());
             } else if (sjp.getRouteView() != null) {
@@ -67,7 +68,17 @@ public final class JourneyLines {
     /// @param sj the journey to resolve
     /// @param ix the index [#index] built over the same store
     public static String lineIdOf(ServiceJourney_VersionStructure sj, Index ix) {
-        String own = refOf(sj.getLineRef());
+        LineRefStructure ref = lineRefOf(sj, ix);
+        return ref == null ? null : ref.getRef();
+    }
+
+    /// The lineRef that names `sj`'s line, version included, or null; resolved as [#lineIdOf].
+    /// A feed that publishes several versions of one Line needs the version to tell them apart.
+    ///
+    /// @param sj the journey to resolve
+    /// @param ix the index [#index] built over the same store
+    public static LineRefStructure lineRefOf(ServiceJourney_VersionStructure sj, Index ix) {
+        LineRefStructure own = refOf(sj.getLineRef());
         if (own != null) return own;
         if (sj.getRouteRef() != null) return ix.routeLine().get(sj.getRouteRef().getRef());
         if (sj.getJourneyPatternRef() != null
@@ -78,7 +89,8 @@ public final class JourneyLines {
         return null;
     }
 
-    private static String refOf(JAXBElement<? extends LineRefStructure> el) {
-        return el == null || el.getValue() == null ? null : el.getValue().getRef();
+    private static LineRefStructure refOf(JAXBElement<? extends LineRefStructure> el) {
+        return el == null || el.getValue() == null || el.getValue().getRef() == null
+                ? null : el.getValue();
     }
 }

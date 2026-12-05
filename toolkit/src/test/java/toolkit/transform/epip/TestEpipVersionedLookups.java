@@ -8,6 +8,7 @@ package toolkit.transform.epip;
 // direction type is turned into is one object per type, so its version is the generator's, whatever
 // the version of the pattern that first needed it.
 
+import noi.netex.model.ServiceJourney;
 import noi.netex.model.ServiceJourneyPattern;
 import org.junit.jupiter.api.Test;
 import toolkit.harness.EpipToDb;
@@ -18,6 +19,8 @@ import toolkit.test.Check;
 import toolkit.test.TestStore;
 
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 public class TestEpipVersionedLookups {
 
@@ -71,6 +74,33 @@ public class TestEpipVersionedLookups {
         """;
 
     @Test
+    void testAJourneysOperatorComesFromTheLineVersionItNames(TestStore ts) throws Exception {
+        Path file = ts.buildDbFile(NETEX, "versioned-lookups.lmdb");
+        EpipToDb.inPlace(file, GeneratorDefaults.TEST);
+        try (Store db = Stores.open(file, true); Txn txn = db.roTxn()) {
+            Map<String, ServiceJourney> sjs = new LinkedHashMap<>();
+            for (Object o : db.iterOnlyObjects(txn, ServiceJourney.class)) {
+                sjs.put(((ServiceJourney) o).getId(), (ServiceJourney) o);
+            }
+            Check.equals("op1", operator(sjs, "sjV1"), "lineRef version 1 -> version 1's operator");
+            Check.equals("op2", operator(sjs, "sjV2"), "lineRef version 2 -> version 2's operator");
+            Check.equals("op1", operator(sjs, "sjPat"),
+                    "the pattern's routeView lineRef carries its version through the hop");
+        }
+    }
+
+    /// The order a lineRef naming no published version falls back on. The store's resolution
+    /// repoints such a ref before the backfill reads it, so this is tested on the order itself.
+    @Test
+    void testVersionsCompareAsNumbersBeforeStrings() {
+        Check.that(Backfills.compareVersions("10", "2") > 0, "10 > 2: numbers by value");
+        Check.that(Backfills.compareVersions("any", "10") > 0, "a non-number after every number");
+        Check.that(Backfills.compareVersions("b", "a") > 0, "non-numbers as strings");
+        Check.that(Backfills.compareVersions(null, "1") < 0, "null first");
+        Check.equals(0, Backfills.compareVersions("7", "7"), "equal versions");
+    }
+
+    @Test
     void testTheSharedDirectionTakesTheGeneratorsVersion(TestStore ts) throws Exception {
         Path file = ts.buildDbFile(NETEX, "versioned-direction.lmdb");
         EpipToDb.inPlace(file, GeneratorDefaults.TEST);
@@ -89,5 +119,11 @@ public class TestEpipVersionedLookups {
                         sjp.getId() + " refers to that version");
             }
         }
+    }
+
+    private static String operator(Map<String, ServiceJourney> sjs, String id) {
+        ServiceJourney sj = sjs.get(id);
+        Check.that(sj != null, id + " survives: " + sjs.keySet());
+        return sj.getOperatorRef() == null ? null : sj.getOperatorRef().getRef();
     }
 }

@@ -345,8 +345,8 @@ public final class ProductCategories {
                 boolean[] seen = {false, false}; // {category, line}
                 RawRefs.forEach(codec.decompress(row.blob()), (element, attribute, value) -> {
                     if ("TypeOfProductCategoryRef".equals(element)) seen[0] = true;
-                    if (lineIds.contains(value) || lineIds.contains(ix.routeLine().get(value))
-                            || lineIds.contains(ix.sjpLine().get(value))) {
+                    if (lineIds.contains(value) || lineIds.contains(idOf(ix.routeLine().get(value)))
+                            || lineIds.contains(idOf(ix.sjpLine().get(value)))) {
                         seen[1] = true;
                     }
                     return !(seen[0] && seen[1]);
@@ -356,6 +356,10 @@ public final class ProductCategories {
                 }
             }
         }
+    }
+
+    private static String idOf(noi.netex.model.LineRefStructure ref) {
+        return ref == null ? null : ref.getRef();
     }
 
     /// A reference to `line`, versioned as the line is. A FlexibleLine takes a FlexibleLineRef:
