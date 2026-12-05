@@ -50,7 +50,9 @@ public final class Direction {
                     direction = new noi.netex.model.Direction();
                     direction.setId(NetexUtils.getId(
                             generatorDefaults.codespace(), noi.netex.model.Direction.class, key));
-                    direction.setVersion(sjp.getVersion());
+                    // The generator's version: a pattern's would depend on which one the pass
+                    // met first, and every shard would publish the shared id at its own.
+                    direction.setVersion(generatorDefaults.version());
                     direction.setName(Mls.of(key));
                     direction.setDirectionType(sjp.getDirectionType());
                     directions.put(key, direction);
