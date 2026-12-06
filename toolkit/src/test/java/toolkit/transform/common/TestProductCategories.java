@@ -12,6 +12,7 @@ package toolkit.transform.common;
 import noi.netex.model.Codespace;
 import noi.netex.model.Line;
 import noi.netex.model.ServiceJourney;
+import noi.netex.model.ServiceJourneyPattern;
 import noi.netex.text.Codes;
 import noi.netex.text.Mls;
 import org.junit.jupiter.api.Test;
@@ -190,6 +191,47 @@ public class TestProductCategories {
                 .getValue().getRef(), "and an IR journey onto the IR line");
         Check.isNull(r.journeys().get("e:ServiceJourney:m1"),
                 "an EC journey is not touched: its line is the one that kept the category");
+    }
+
+    /// The mixed line's journeys on three patterns that name no line: shared by EC m3 and IC m4 and
+    /// m5, by EC m1 and IR m6, and m2's alone.
+    private static final String SHARED_PATTERNS = onPattern(onPattern(onPattern(onPattern(onPattern(
+            onPattern(NETEX.replace("</lines>", """
+          </lines>
+          <journeyPatterns>
+            <ServiceJourneyPattern id="e:ServiceJourneyPattern:shared" version="1"/>
+            <ServiceJourneyPattern id="e:ServiceJourneyPattern:tie" version="1"/>
+            <ServiceJourneyPattern id="e:ServiceJourneyPattern:one" version="1"/>
+          </journeyPatterns>"""), "m3", "shared"), "m4", "shared"), "m5", "shared"),
+            "m1", "tie"), "m6", "tie"), "m2", "one");
+
+    private static String onPattern(String netex, String journey, String pattern) {
+        String at = "<ServiceJourney id=\"e:ServiceJourney:" + journey + "\" version=\"1\">";
+        return netex.replace(at, at + "<ServiceJourneyPatternRef ref=\"e:ServiceJourneyPattern:"
+                + pattern + "\" version=\"1\"/>");
+    }
+
+    /// A pattern the split leaves serving several lines takes the line most of its journeys run
+    /// under, a tie going to the line whose id sorts first. A pattern whose journeys stay on one
+    /// line is left alone.
+    ///
+    /// The pattern named no line, and the export took the line of the first of its journeys it
+    /// read, so two stores holding the same feed gave the pattern different lines.
+    @Test
+    void testAPatternTheSplitSharesTakesTheLineMostOfItsJourneysRun(TestStore ts) throws Exception {
+        ts.loadNetex(SHARED_PATTERNS);
+        Map<String, String> lineOf = new LinkedHashMap<>();
+        try (Txn txn = ts.store.roTxn()) {
+            for (Object o : ProductCategories.deriveLineLabels(ts.store, txn, FALLBACK)) {
+                if (o instanceof ServiceJourneyPattern p) {
+                    lineOf.put(p.getId(), p.getRouteView().getLineRef().getValue().getRef());
+                }
+            }
+        }
+        Check.equals(Map.of("e:ServiceJourneyPattern:shared", "e:Line:mixed-IC",
+                        "e:ServiceJourneyPattern:tie", "e:Line:mixed"), lineOf,
+                "two of shared's three journeys moved onto the IC line; tie's one EC and one IR "
+                        + "journey go to the source line, whose id sorts first");
     }
 
     /// The backstop the EPIP ensemble registers, which is the profile's requirement rather than a

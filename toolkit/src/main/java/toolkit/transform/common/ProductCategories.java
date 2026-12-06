@@ -17,8 +17,9 @@ package toolkit.transform.common;
 // product it runs under. Splitting changes which ServiceJourneyPattern id the EPIP journey pass
 // derives for a moved journey, because the pattern hash folds in the line ref.
 //
-// A split re-points a journey's own LineRef and nothing else, so it is taken only where every
-// journey in the store reaches its line that way. A Route carries one lineRef for journeys that may
+// A split re-points a journey's own LineRef, so it is taken only where every journey in the store
+// reaches its line that way. A pattern its journeys share keeps no line of its own, and one the split
+// leaves serving several lines is given the line most of its journeys run under. A Route carries one lineRef for journeys that may
 // run under several categories and cannot be split with them; where the store holds any Route or
 // pattern route-view, an uncoded multi-category line takes its heaviest category whole instead.
 
@@ -26,10 +27,13 @@ import jakarta.xml.bind.JAXBElement;
 import noi.netex.model.Codespace;
 import noi.netex.model.FlexibleLine;
 import noi.netex.model.FlexibleLineRefStructure;
+import noi.netex.model.JourneyPatternRefStructure;
+import noi.netex.model.JourneyPattern_VersionStructure;
 import noi.netex.model.Line;
 import noi.netex.model.LineRefStructure;
 import noi.netex.model.Line_VersionStructure;
 import noi.netex.model.ObjectFactory;
+import noi.netex.model.RouteView;
 import noi.netex.model.ServiceJourney;
 import noi.netex.model.ServiceJourney_VersionStructure;
 import noi.netex.model.TemplateServiceJourney;
@@ -53,6 +57,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 public final class ProductCategories {
 
@@ -307,25 +312,82 @@ public final class ProductCategories {
         Set<String> split = new HashSet<>();
         for (LineRow row : minted.keySet()) split.add(row.id());
         long[] moved = {0};
+        Map<String, PatternLines> byPattern = new TreeMap<>();
         journeysOnto(db, txn, ix, split, sj -> {
             if (sj.getTypeOfProductCategoryRef() == null) return;
             String lineId = JourneyLines.lineIdOf(sj, ix);
             if (lineId == null) return;
+            PatternLines onPattern = sj.getJourneyPatternRef() == null ? null
+                    : byPattern.computeIfAbsent(patternKey(sj.getJourneyPatternRef().getValue()),
+                            k -> new PatternLines(sj.getJourneyPatternRef().getValue()));
             Map<String, Line_VersionStructure> perCategory = null;
             LineRefStructure own = sj.getLineRef() == null ? null : sj.getLineRef().getValue();
             if (own != null && own.getVersion() != null) {
                 perCategory = minted.get(new LineRow(lineId, own.getVersion()));
             }
             if (perCategory == null) perCategory = soleRow.get(lineId);
-            if (perCategory == null) return;
-            Line_VersionStructure target =
-                    perCategory.get(sj.getTypeOfProductCategoryRef().getRef());
-            if (target == null) return;
-            sj.setLineRef(lineRef(target));
-            out.add(sj);
-            moved[0]++;
+            Line_VersionStructure target = perCategory == null ? null
+                    : perCategory.get(sj.getTypeOfProductCategoryRef().getRef());
+            if (target != null) {
+                sj.setLineRef(lineRef(target));
+                out.add(sj);
+                moved[0]++;
+            }
+            if (onPattern != null && sj.getLineRef() != null) onPattern.add(sj.getLineRef());
         });
+        long lined = lineSharedPatterns(db, txn, byPattern, out);
+        if (lined > 0) {
+            Log.info("[product-lines] %,d patterns serving several lines after the split take the "
+                    + "line most of their journeys run under", lined);
+        }
         return moved[0];
+    }
+
+    /// The lines one pattern's journeys run under after the split: journeys per line id, and a
+    /// reference to each line.
+    private static final class PatternLines {
+        final JourneyPatternRefStructure ref;
+        final Map<String, Long> counts = new HashMap<>();
+        final Map<String, JAXBElement<? extends LineRefStructure>> lines = new HashMap<>();
+
+        PatternLines(JourneyPatternRefStructure ref) {
+            this.ref = ref;
+        }
+
+        void add(JAXBElement<? extends LineRefStructure> line) {
+            String id = line.getValue().getRef();
+            counts.merge(id, 1L, Long::sum);
+            lines.putIfAbsent(id, line);
+        }
+    }
+
+    private static String patternKey(JourneyPatternRefStructure ref) {
+        return ref.getRef() + "\0" + ref.getVersion();
+    }
+
+    /// Give each pattern whose journeys the split left on several lines the line most of them run
+    /// under, ties broken on the line id, appending the patterns to `out`; how many.
+    ///
+    /// Such a pattern names no line, since a split needs every journey to name its own. A consumer
+    /// deriving the pattern's line from its journeys would otherwise take whichever journey it
+    /// reads first.
+    private static long lineSharedPatterns(Store db, Txn txn, Map<String, PatternLines> byPattern,
+            List<Object> out) {
+        long lined = 0;
+        for (PatternLines p : byPattern.values()) {
+            if (p.counts.size() < 2) continue;
+            if (!(db.loadObjectByReference(txn, p.ref, /*missingOk=*/true)
+                    instanceof JourneyPattern_VersionStructure pattern)
+                    || pattern.getRouteRef() != null) continue;
+            RouteView view = pattern.getRouteView() != null ? pattern.getRouteView() : new RouteView();
+            if (view.getLineRef() != null) continue;
+            view.setLineRef(p.lines.get(ranked(p.counts).get(0)));
+            view.setLineView(null);
+            pattern.setRouteView(view);
+            out.add(pattern);
+            lined++;
+        }
+        return lined;
     }
 
     /// Hand `each` every journey of both classes that names a product category and may belong to
