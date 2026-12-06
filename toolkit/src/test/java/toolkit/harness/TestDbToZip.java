@@ -660,6 +660,76 @@ public class TestDbToZip {
                 "a journey on a ServicePattern is dropped, not emitted pattern-less");
     }
 
+    /// A journey on pattern pA whose second passing time names a point of pB, the pattern stored
+    /// first. Both points are embedded, so the journey has an edge to each pattern.
+    private static final String STRAY_POINT = """
+        <ServiceFrame id="sf" version="1">
+          <lines>
+            <Line id="l1" version="1"><Name>L</Name><TransportMode>bus</TransportMode></Line>
+          </lines>
+          <journeyPatterns>
+            <ServiceJourneyPattern id="pB" version="1"><RouteView><LineRef ref="l1" version="1"/></RouteView>
+              <pointsInSequence>
+                <StopPointInJourneyPattern id="pB-1" version="1" order="1">
+                  <ScheduledStopPointRef ref="ssp1" version="1"/></StopPointInJourneyPattern>
+                <StopPointInJourneyPattern id="pB-2" version="1" order="2">
+                  <ScheduledStopPointRef ref="ssp2" version="1"/></StopPointInJourneyPattern>
+              </pointsInSequence></ServiceJourneyPattern>
+            <ServiceJourneyPattern id="pA" version="1"><RouteView><LineRef ref="l1" version="1"/></RouteView>
+              <pointsInSequence>
+                <StopPointInJourneyPattern id="pA-1" version="1" order="1">
+                  <ScheduledStopPointRef ref="ssp1" version="1"/></StopPointInJourneyPattern>
+                <StopPointInJourneyPattern id="pA-2" version="1" order="2">
+                  <ScheduledStopPointRef ref="ssp2" version="1"/></StopPointInJourneyPattern>
+              </pointsInSequence></ServiceJourneyPattern>
+          </journeyPatterns>
+          <scheduledStopPoints>
+            <ScheduledStopPoint id="ssp1" version="1"><Name>One</Name></ScheduledStopPoint>
+            <ScheduledStopPoint id="ssp2" version="1"><Name>Two</Name></ScheduledStopPoint>
+          </scheduledStopPoints>
+        </ServiceFrame>
+        <TimetableFrame id="tf" version="1">
+          <vehicleJourneys>
+            <ServiceJourney id="j1" version="1"><LineRef ref="l1" version="1"/>
+              <ServiceJourneyPatternRef ref="pA" version="1"/>
+              <passingTimes>
+                <TimetabledPassingTime version="1"><StopPointInJourneyPatternRef ref="pA-1" version="1"/>
+                  <DepartureTime>08:00:00</DepartureTime></TimetabledPassingTime>
+                <TimetabledPassingTime version="1"><StopPointInJourneyPatternRef ref="pB-2" version="1"/>
+                  <ArrivalTime>08:10:00</ArrivalTime></TimetabledPassingTime>
+              </passingTimes></ServiceJourney>
+          </vehicleJourneys>
+        </TimetableFrame>
+        """;
+
+    /// A journey with edges to two patterns is emitted with the one its ServiceJourneyPatternRef
+    /// names, whichever edge the store yields first.
+    ///
+    /// The export took the first. A store yielding the stray point's pattern first emitted the
+    /// journey with that pattern and dropped the one it names, leaving its ref dangling.
+    @Test
+    void testAJourneyIsEmittedWithThePatternItNames(TestStore ts) throws Exception {
+        Path db = ts.buildDbFile(STRAY_POINT, "stray.lmdb");
+        Path out = ts.tempPath("stray.zip");
+        DbToZip.driverMain(EpipDbToZip.TAG, new String[] {db.toString(), out.toString()},
+                EpipDbToZip.USAGE, EpipDbToZip.flags(), EpipDbToZip::setup);
+
+        String withJourney = null;
+        StringBuilder all = new StringBuilder();
+        try (ZipFile zf = new ZipFile(out.toFile())) {
+            for (ZipEntry e : zf.stream().toList()) {
+                String s = new String(zf.getInputStream(e).readAllBytes(), StandardCharsets.UTF_8);
+                all.append(s);
+                if (s.contains("<ServiceJourney id=\"j1\"")) withJourney = s;
+            }
+        }
+        Check.that(withJourney != null, "the journey is emitted");
+        Check.that(withJourney.contains("<ServiceJourneyPattern id=\"pA\""),
+                "beside the pattern it names: " + withJourney);
+        Check.that(all.indexOf("<ServiceJourneyPattern id=\"pB\"") < 0,
+                "and the pattern only a stray point reaches is not emitted: " + all);
+    }
+
     /// Every `<PublicationTimestamp>` in a zip, deduplicated.
     private static Set<String> timestamps(Path zip) throws Exception {
         Set<String> found = new TreeSet<>();

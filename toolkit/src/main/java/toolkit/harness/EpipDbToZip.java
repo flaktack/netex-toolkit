@@ -750,6 +750,11 @@ public final class EpipDbToZip {
         Log.info("[%s] partition inputs: %d patterns with a line, %d pattern->link "
                         + "edges, %d interchanges",
                 TAG, scans.patternLine.size(), scans.linkEdges, scans.interchangeJourneys.size());
+        int named = takeTheNamedPattern(scans);
+        if (!scans.severalPatterns.isEmpty()) {
+            Log.info("[%s] %d journeys with several pattern edges, %d on the pattern they name",
+                    TAG, scans.severalPatterns.size(), named);
+        }
 
         // ---- the joins. Single-threaded, in scan order.
 
@@ -978,10 +983,36 @@ public final class EpipDbToZip {
     ///
     /// None of them is emitted, so the "-1" branches below are a guard rather than a live path:
     /// almost all have no journey at all, and a pattern with no journeys is never emitted, while
-    /// the handful that are the target of a ServiceJourney edge are no journey's first pattern
-    /// edge, which is the one [Scans#sjToPattern] keeps.
+    /// the handful that are the target of a ServiceJourney edge are no journey's pattern in
+    /// [Scans#sjToPattern].
     private static long lineOfPattern(Scans scans, Long patternFullKey) {
         return patternFullKey == null ? -1 : scans.patternLine.get(patternFullKey.longValue());
+    }
+
+    /// Put each journey with several pattern edges on the pattern its ServiceJourneyPatternRef
+    /// names, and return how many were found that way.
+    ///
+    /// A journey's pattern edge is its ref, plus one for each passing time whose
+    /// StopPointInJourneyPatternRef points into a pattern: the point is embedded, so its edge goes
+    /// to the pattern holding it. A passing time naming a point of another pattern adds a second
+    /// pattern edge, and which edge a scan meets first is the store's to decide. Only these
+    /// journeys are decoded.
+    private int takeTheNamedPattern(Scans scans) {
+        int named = 0;
+        for (Long2ObjectMap.Entry<LongArrayList> e : scans.severalPatterns.long2ObjectEntrySet()) {
+            Object o = store.loadObjectByFullKey(tx, e.getLongKey());
+            if (!(o instanceof noi.netex.model.ServiceJourney_VersionStructure sj)
+                    || sj.getJourneyPatternRef() == null) continue;
+            String ref = sj.getJourneyPatternRef().getValue().getRef();
+            for (long pat : e.getValue()) {
+                if (ref.equals(scans.patternId.get(pat))) {
+                    scans.sjToPattern.put(e.getLongKey(), pat);
+                    named++;
+                    break;
+                }
+            }
+        }
+        return named;
     }
 
     /// A journey's line, through its pattern. -1 when either hop is missing.
@@ -1051,7 +1082,8 @@ public final class EpipDbToZip {
     ///
     /// Each field below is filled by exactly one reader, in that reader's own scan order, and every
     /// reader is internally sequential: the SJP/SJ key lists are cursor order, `sjToPattern`'s
-    /// first-wins is one thread walking `iterEdges` once. The joins in `journeyGroups` run
+    /// first-wins is one thread walking `iterEdges` once, and [#takeTheNamedPattern] settles the
+    /// journeys where it was a choice. The joins in `journeyGroups` run
     /// single-threaded over those lists in index order.
     ///
     /// Fields are written by four threads and read by one. Each writer owns a disjoint set of
@@ -1064,6 +1096,8 @@ public final class EpipDbToZip {
         final LongArrayList sjpKeys = new LongArrayList();
         /// C — journey -> pattern, off the stored edge index.
         final Long2LongOpenHashMap sjToPattern = new Long2LongOpenHashMap();
+        /// C — journey -> its pattern edges, for the journeys with more than one.
+        final Long2ObjectOpenHashMap<LongArrayList> severalPatterns = new Long2ObjectOpenHashMap<>();
         /// C — journeys whose pattern ref exists but is unresolvable; these are dropped.
         final LongOpenHashSet refDrop = new LongOpenHashSet();
         /// C — pattern -> line, off the same edge scan. The partition key.
@@ -1117,8 +1151,14 @@ public final class EpipDbToZip {
             int sc = NulKeyCodec.fullKeyClassIdx(e[0]);
             int tc = NulKeyCodec.fullKeyClassIdx(e[1]);
             if (sjIdx.contains(sc)) {
-                if (tc == sjpIdx) s.sjToPattern.putIfAbsent(e[0], e[1]);
-                else if (otherPatternIdx.contains(tc)) s.refDrop.add(e[0]); // ref present, not an SJP id
+                if (tc == sjpIdx) {
+                    long first = s.sjToPattern.putIfAbsent(e[0], e[1]);
+                    if (first != -1 && first != e[1]) {
+                        LongArrayList pats = s.severalPatterns.get(e[0]);
+                        if (pats == null) s.severalPatterns.put(e[0], pats = LongArrayList.of(first));
+                        if (!pats.contains(e[1])) pats.add(e[1]);
+                    }
+                } else if (otherPatternIdx.contains(tc)) s.refDrop.add(e[0]); // ref present, not an SJP id
             } else if (sc == sjpIdx) {
                 // A pattern names ONE line; first edge wins, as with the journey's pattern ref.
                 if (lineIdx.contains(tc)) s.patternLine.putIfAbsent(e[0], e[1]);
