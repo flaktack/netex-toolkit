@@ -730,6 +730,25 @@ public class TestDbToZip {
                 "and the pattern only a stray point reaches is not emitted: " + all);
     }
 
+    /// The EPIP export names its parts as phases, and they add up to its wall time.
+    @Test
+    void testTheEpipExportTimesItsParts(TestStore ts) throws Exception {
+        List<StepReport> seen = new ArrayList<>();
+        StepReport.Sink sink = seen::add;
+        StepReport.addSink(sink);
+        try {
+            epipExport(ts, "phases");
+        } finally {
+            StepReport.removeSink(sink);
+        }
+        Map<String, Double> phases = seen.get(0).phases();
+        Check.that(phases.keySet().containsAll(List.of("prologue", "groups", "shared", "duplicates")),
+                "each part is a phase: " + phases);
+        double sum = phases.values().stream().mapToDouble(Double::doubleValue).sum();
+        Check.that(Math.abs(sum - seen.get(0).seconds()) < 0.001,
+                "and they add up to the wall time: " + phases + " vs " + seen.get(0).seconds());
+    }
+
     /// Every `<PublicationTimestamp>` in a zip, deduplicated.
     private static Set<String> timestamps(Path zip) throws Exception {
         Set<String> found = new TreeSet<>();

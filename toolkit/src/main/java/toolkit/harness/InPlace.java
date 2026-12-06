@@ -100,6 +100,7 @@ public final class InPlace {
         long wired;
         try (Store db = Stores.open(database, false)) {
             wired = db.resolve() + db.resolveEmbeddings();
+            Harness.phase("resolve", secs(t0));
             Harness.count("wired", wired);
             Harness.record(db);
         }

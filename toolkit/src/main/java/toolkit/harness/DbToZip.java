@@ -93,7 +93,9 @@ public final class DbToZip {
                 }
                 // Before the rename and inside the catch below: a refusal here must leave no zip
                 // under the final name.
+                long td = System.nanoTime();
                 Harness.reportEmbeddedDuplicates(tag, db);
+                Harness.phase("duplicates", Log.secs(td));
                 Files.move(tmp, zipPath, StandardCopyOption.REPLACE_EXISTING);
             } catch (Throwable t) {
                 Files.deleteIfExists(tmp); // no stale .tmp left behind

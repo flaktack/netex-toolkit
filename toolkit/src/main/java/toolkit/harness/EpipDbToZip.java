@@ -362,6 +362,8 @@ public final class EpipDbToZip {
     // ------------------------------------------------------------ state
     private final Store store;
     private final Txn tx;
+    /// The journey groups' index reads, which [#export] keeps out of the groups' own phase.
+    private double prologueSeconds;
     private final ZipWriter out;
     private final NetexEnvelope.Options envelope; // the per-entry wrapper's values, from setup
     private final FragmentCodec codec = new FragmentCodec();
@@ -432,8 +434,12 @@ public final class EpipDbToZip {
         env = new NetexEnvelope(opts, codespaces, defaultLocale);
         fw = new FrameWriter(store, tx, out, env, FragmentOrder::normalise);
 
+        long tg = System.nanoTime();
         journeyGroups(shards, journeysPerFile);
+        // The prologue inside it is its own phase.
+        Harness.phase("groups", Log.secs(tg) - prologueSeconds);
 
+        long ts = System.nanoTime();
         // shared entries
         fw.entry("shared-01-resource.xml");
         env.frameOpen(out, "ResourceFrame", frameId("ResourceFrame", "EU_PI_COMMON", "common"),
@@ -497,6 +503,7 @@ public final class EpipDbToZip {
         // FragmentOrder declined to rank (unknown child element / unrankable class).
         Log.info("[%s] child order: %d fragments seen, %d reordered, %d left verbatim (unrankable)",
                 TAG, FragmentOrder.seen(), FragmentOrder.reordered(), FragmentOrder.skipped());
+        Harness.phase("shared", Log.secs(ts));
     }
 
     /// The frame defaults' locale block: the union of the Authority+Operator locales (null locales
@@ -743,6 +750,8 @@ public final class EpipDbToZip {
         // The four independent indexes are read one per thread; the joins below run on this one.
         Scans scans = readParallel(sjp, journeyClasses, sjpIdx, sjIdx, otherPatternIdx,
                 lineIdx, slIdx, sjiIdx);
+        prologueSeconds = scans.wall;
+        Harness.phase("prologue", prologueSeconds);
         Log.info("[%s] prologue (4 readers): id-index %d rows, SJP %d, edges %d, "
                         + "unresolved %d, SJ %d, %.2f s",
                 TAG, scans.idRows, scans.sjpRows, scans.edgeRows, scans.unresRows, scans.sjRows,

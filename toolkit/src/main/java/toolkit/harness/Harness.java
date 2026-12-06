@@ -97,7 +97,8 @@ final class Harness {
         r.serviceDays = toolkit.store.ServiceDays.of(store, txn);
     }
 
-    /// Note one named phase's wall time.
+    /// Note one named phase's wall time. What no phase accounts for is reported as `other` when the
+    /// stage closes, so a stage's phases add up to its wall time.
     static void phase(String name, double seconds) {
         Recording r = recording();
         if (r != null) r.phases.merge(name, seconds, Double::sum);
@@ -117,8 +118,10 @@ final class Harness {
         counts.put("unparsedTime", noi.netex.time.UnparsedTally.total());
         counts.put("refFallback", AbstractLmdbStore.refFallbacks());
         long rss = Log.peakRssKb();
-        StepReport.publish(new StepReport(tag, r.store, Log.secs(r.t0), r.added, r.rewritten,
-                r.cloned, r.stored, r.serviceDays, r.phases, counts, rss < 0 ? -1 : rss * 1024,
+        double seconds = Log.secs(r.t0);
+        StepReport.publish(new StepReport(tag, r.store, seconds, r.added, r.rewritten,
+                r.cloned, r.stored, r.serviceDays, StepReport.withOther(r.phases, seconds), counts,
+                rss < 0 ? -1 : rss * 1024,
                 Runtime.getRuntime().maxMemory()));
     }
 

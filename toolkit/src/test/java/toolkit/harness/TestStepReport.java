@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 public class TestStepReport {
 
@@ -67,6 +68,38 @@ public class TestStepReport {
         Check.equals(2L, r.stored().get("Line"), "and the store still holds what it held");
         Check.that(r.phases().containsKey("apply") && r.phases().containsKey("resolve"),
                 "both phases timed: " + r.phases());
+    }
+
+    /// A stage's phases add up to its wall time: what none of them covers is `other`, so a stage
+    /// that names no phase still reports where its time went.
+    @Test
+    void testThePhasesAddUpToTheWallTime() {
+        Map<String, Double> named = Map.of("apply", 2.0, "resolve", 1.0);
+        Check.equals(Map.of("apply", 2.0, "resolve", 1.0, "other", 0.5),
+                StepReport.withOther(named, 3.5), "the remainder is other");
+        Check.equals(named, StepReport.withOther(named, 3.0), "none when the phases cover it");
+        Check.equals(Map.of("other", 4.0), StepReport.withOther(Map.of(), 4.0),
+                "a stage with no phase is all other");
+    }
+
+    /// The resolve-only stage times its one action, which it did not name.
+    @Test
+    void testAResolveOnlyStageTimesItsResolve(TestStore ts) throws Exception {
+        Path db = ts.tempPath("resolve.lmdb");
+        FeedToDb.run("load", feed(ts), db, ZipLoad.Options.DEFAULTS);
+        List<StepReport> seen = new ArrayList<>();
+        StepReport.Sink sink = seen::add;
+        StepReport.addSink(sink);
+        try {
+            InPlace.resolveOnly(db, "resolve-only");
+        } finally {
+            StepReport.removeSink(sink);
+        }
+        StepReport r = seen.get(0);
+        Check.that(r.phases().containsKey("resolve"), "the resolve is timed: " + r.phases());
+        double sum = r.phases().values().stream().mapToDouble(Double::doubleValue).sum();
+        Check.that(Math.abs(sum - r.seconds()) < 0.001, "and the phases add up to the wall time: "
+                + r.phases() + " vs " + r.seconds());
     }
 
     @Test

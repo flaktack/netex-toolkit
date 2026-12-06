@@ -6,6 +6,7 @@ import toolkit.util.Log;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -62,6 +63,17 @@ public record StepReport(String tag, Path store, double seconds,
 
     static boolean wanted() {
         return !ADDED.isEmpty() || !discovered().isEmpty();
+    }
+
+    /// `phases` with the part of `seconds` none of them covers added as `other`, when there is one.
+    public static Map<String, Double> withOther(Map<String, Double> phases, double seconds) {
+        double named = 0;
+        for (double v : phases.values()) named += v;
+        double other = seconds - named;
+        if (other < 0.0005) return phases;
+        Map<String, Double> out = new LinkedHashMap<>(phases);
+        out.merge("other", other, Double::sum);
+        return out;
     }
 
     /// Hand `report` to every sink. The harness calls this from its close-out; a stage the harness
