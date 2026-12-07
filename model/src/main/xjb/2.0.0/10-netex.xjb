@@ -121,4 +121,15 @@
     </jxb:bindings>
   </jxb:bindings>
 
+  <!-- A frequency group's times are a choice of a departure and an arrival branch, each with its own
+       FirstDayOffset and LastDayOffset. Bound as fields, the names collide: the base type falls back
+       to one untyped list, and its subclasses' elements, a HeadwayJourneyGroup's interval and
+       display, bind to nothing. As one list the choice keeps each offset with its branch. -->
+  <jxb:bindings
+      schemaLocation="../../../../schemas/2.0.0/netex_part_2/part2_journeyTimes/netex_vehicleJourneyFrequency_version.xsd">
+    <jxb:bindings node="//xs:group[@name = 'JourneyFrequencyGroupGroup']/xs:sequence/xs:choice">
+      <jxb:property name="departuresOrArrivals"/>
+    </jxb:bindings>
+  </jxb:bindings>
+
 </jxb:bindings>
