@@ -79,6 +79,26 @@ public class TestStopplaceMergeLevels {
         resolvesInSite(survivor);
     }
 
+    /// A referrer other than an assignment still names the stop and the quay the merge took away;
+    /// the plan says what replaced each.
+    @Test
+    void testThePlanNamesWhatReplacedEachIdItTookAway() {
+        StopPlace a = copy("it:1:a", "L:a", "46.496637");
+        StopPlace b = copy("it:1:b", "L:b", "46.4966371");
+        quay(a).setName(Mls.of("Binario 1"));
+        quay(b).setName(Mls.of("Binario 1"));
+        quay(b).getCentroid().getLocation().setLatitude(new BigDecimal("46.496637"));
+
+        ScheduledStopPoints.MergePlan plan = ScheduledStopPoints.planStopplaceMerge(
+                List.of(a, b), List.<PassengerStopAssignment>of());
+        String kept = plan.kept().keySet().iterator().next();
+        String gone = plan.dropped().iterator().next();
+        String keptQuay = quay(plan.kept().get(kept)).getId();
+        String goneQuay = keptQuay.equals("it:1:a:1") ? "it:1:b:1" : "it:1:a:1";
+        Check.equals(java.util.Map.of(gone, kept, goneQuay, keptQuay), plan.replacements(),
+                "the dropped stop maps to the survivor, the folded quay to the one it folded into");
+    }
+
     // ---------------------------------------------------------------- helpers
 
     /// The invariant the EPIP strip enforces later: every `LevelRef` under the Site names a `Level`

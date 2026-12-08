@@ -87,9 +87,13 @@ public final class ScheduledStopPoints {
 
     private ScheduledStopPoints() {}
 
-    /// What [#planStopplaceMerge] returns: kept, dropped, repointed.
+    /// What [#planStopplaceMerge] returns: kept, dropped, repointed, and what replaced each id the
+    /// merge took away -- a merged-away stop's survivor and a folded quay's. The merge re-points
+    /// the assignments alone; a caller holding other referrers of those ids re-points them with
+    /// `replacements`.
     public record MergePlan(Map<String, StopPlace> kept, Set<String> dropped,
-                            Map<String, PassengerStopAssignment> repointed) {}
+                            Map<String, PassengerStopAssignment> repointed,
+                            Map<String, String> replacements) {}
 
     // ---------------------------------------------------------------- small helpers
 
@@ -630,7 +634,9 @@ public final class ScheduledStopPoints {
                 + "re-pointed %d PSAs; %d survivors took a member's mode",
                 dropped.size(), mergedClusters, radiusM, quayToSurvivor.size(), QUAY_FOLD_RADIUS_M,
                 levelsMoved, levelsFolded, repointed.size(), modesPromoted);
-        return new MergePlan(kept, dropped, repointed);
+        Map<String, String> replacements = new HashMap<>(spToSurvivor);
+        replacements.putAll(quayToSurvivor);
+        return new MergePlan(kept, dropped, repointed, replacements);
     }
 
     private static int nQuays(StopPlace sp) {
